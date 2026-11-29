@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4d3a">
+<title>Analisi partite</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="stile.css">
+<style>
+/* registratore: il tutor si vede solo a partita finita (niente aiuti durante il gioco) */
+.colonna-tutor{display:none}
+body.partita-finita .colonna-tutor{display:block}
+header a.testata{color:var(--on-felt);text-decoration:none;font-size:14px;font-weight:600;border:1px solid color-mix(in srgb,var(--on-felt) 45%,transparent);border-radius:10px;padding:8px 12px;white-space:nowrap}
+#pannello .card{margin-top:4px}
+#pannello h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 10px}
+.tastierino{margin-top:10px}
+.tastierino-titolo{font-weight:600;margin-bottom:8px;font-size:15px}
+.tastierino-titolo .muted{font-weight:400;font-size:13px}
+.facce{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.facce button{padding:4px;min-height:52px;background:var(--bg);border:2px solid var(--line);border-radius:12px}
+.facce button svg{width:100%;max-width:46px;height:auto;display:block;margin:0 auto}
+.facce button.on{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 22%,transparent)}
+.riga-secondaria{display:flex;gap:10px;margin:10px 0 4px}
+.riga-secondaria button{flex:1;min-height:42px;font-size:14px}
+.due-giocatori{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.scheda-giocatore{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.5}
+.nome-giocatore{font-weight:700;font-size:16px;margin-bottom:4px}
+.titolo-errori{margin:16px 0 4px;font-size:14px}
+.cassa-ok{color:var(--ok);font-weight:600}
+#fineCorpo button.block{width:100%}
+.setup .seg{margin-bottom:4px}
+@media (max-width:420px){ .due-giocatori{grid-template-columns:1fr} }
+</style>
+</head>
+<body data-modo="registra">
+<header>
+  <div>
+    <h1>Analisi partite</h1>
+    <div class="sub" id="sottotitolo">Carico il motore…</div>
+  </div>
+  <div class="spazio"></div>
+  <button id="btnArchivio" class="testata">Archivio</button>
+  <a class="testata" href="../index.html">Cassa</a>
+</header>
+<main>
+  <div class="colonna-tavola">
+    <div class="punteggio">
+      <span id="punteggio" class="tnum"></span>
+      <span id="pip" class="muted tnum"></span>
+    </div>
+    <svg id="tavola" viewBox="0 0 1000 640" role="img" aria-label="Tavola da backgammon"></svg>
+    <div class="azioni" id="azioni"></div>
+    <div id="messaggio" aria-live="polite"></div>
+    <div class="riga-info"><span id="info" class="muted"></span></div>
+    <div id="pannello"></div>
+  </div>
+  <div class="colonna-tutor">
+    <section class="card" id="cardTutor">
+      <h2>Analisi</h2>
+      <div id="tutor"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="dlgFine">
+  <form method="dialog">
+    <div class="corpo" id="fineCorpo"></div>
+    <div class="piede">
+      <button value="chiudi" class="ghost">Chiudi</button>
+      <button value="avanti" class="primary" id="btnAvanti">Nuova partita</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgTermina">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Termina la partita</h3>
+      <p class="nota" style="margin-top:0">Quando uno abbandona o vi accordate sul risultato senza giocare fino in fondo.</p>
+      <label class="f">Chi vince</label>
+      <div class="seg" id="terminaChi"></div>
+      <label class="f">Tipo di vittoria</label>
+      <div class="seg" id="terminaTipo"></div>
+      <p id="terminaPunti" style="margin:14px 0 0;font-weight:600"></p>
+    </div>
+    <div class="piede">
+      <button value="annulla" class="ghost">Annulla</button>
+      <button value="ok" class="primary">Termina</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgArchivio">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Partite registrate</h3>
+      <p class="nota" style="margin-top:0">Le analisi restano su questo dispositivo. Tocca una partita per rivederla.</p>
+      <div id="archivioLista"></div>
+    </div>
+    <div class="piede">
+      <button value="chiudi" class="primary">Chiudi</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/regole.js"></script>
+<script src="js/gnubg-parse.js"></script>
+<script src="js/spiega.js"></script>
+<script src="js/motore.js"></script>
+<script src="js/registra.js"></script>
+<script src="js/app.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

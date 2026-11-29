@@ -1,6 +1,11 @@
-/* global Regole, Motore, GnubgParse, Spiega */
+/* global Regole, Motore, GnubgParse, Spiega, Registra */
 'use strict';
 // Backgammon contro gnubg, con tutor. Giocatore 0 = tu (pedine chiare, in basso), 1 = bot.
+// In modalità "registra" (registra.html) i due giocatori sono persone: si registra una partita dal vivo
+// e la si analizza; la logica specifica sta in registra.js, qui ci sono gli agganci.
+const MODO = document.body.dataset.modo || 'gioco';
+const REG = MODO === 'registra';
+const umano = p => REG || p === 0;
 
 const R = Regole;
 // Livelli dell'avversario. rumore = disturbo casuale sull'equity delle mosse (e del cubo):
@@ -17,7 +22,7 @@ const LIVELLI = {
 };
 const PLY_TUTOR = 2;
 const conPausa = () => S.imp.tutor && S.imp.pausa !== false; // aspetta il tuo "via" prima della mossa del bot
-const SALVA = 'bg-gioca-v1';
+const SALVA = REG ? 'bg-registra-v1' : 'bg-gioca-v1';
 const PAUSA_BOT = 450;
 // ?veloce nell'indirizzo toglie le pause (serve per i test automatici)
 const RITMO = new URLSearchParams(location.search).has('veloce') ? 0 : 1;
@@ -40,6 +45,12 @@ S.stat = S.stat || { mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 };
 const T = { ordine: [], legali: null, passi: [], gruppi: [], sel: null, analisi: null, analisiCubo: null, analisiRisposta: null, mostra: null, occupato: false, feedback: [], motorePronto: false, drag: null, ultimaVis: null, anteprima: null, cachePerche: new Map() };
 
 const $ = id => document.getElementById(id);
+const su = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+// nome del giocatore p nei messaggi
+const nomeDi = p => (REG ? Registra.nome(p) : p === 0 ? 'tu' : 'il bot');
+// zona della tavola (numerazione del giocatore in basso) ↔ punto del giocatore p; barra (25) e fuori (0) non cambiano
+const daTavola = (p, z) => (z === null || z === 0 || z === 25 || p === 0 ? z : 25 - z);
+const aTavola = daTavola;
 const sicuro = p => { p.catch(e => console.error(e)); return p; };
 const attendi = ms => new Promise(r => setTimeout(r, ms * RITMO));
 // esegue fn più tardi solo se nel frattempo non è iniziata un'altra partita
@@ -56,7 +67,7 @@ const mossaHtml = t => `<span class="mossa">${esc(t)}</span>`;
 
 function contesto() {
   const m = S.match;
-  return { cubo: S.g.cubo, proprietario: S.g.proprietario, punteggio: m.lunghezza ? m.punteggio : [0, 0], lunghezza: m.lunghezza, crawford: m.crawford, jacoby: true };
+  return { cubo: S.g.cubo, proprietario: S.g.proprietario, punteggio: m.lunghezza ? m.punteggio : [0, 0], lunghezza: m.lunghezza, crawford: m.crawford, jacoby: REG ? !!S.jacoby : true };
 }
 function puoRaddoppiare(p) {
   const g = S.g, m = S.match;
@@ -71,6 +82,7 @@ function info(t) { $('info').textContent = t; }
 
 // ---------- flusso della partita ----------
 function nuovaPartita() {
+  if (REG) { Registra.nuova(); return; }
   if (S.match.finito) S.match = matchNuovo(S.imp.lunghezza);
   let a, c;
   do { a = dado(); c = dado(); } while (a === c);
@@ -90,14 +102,14 @@ function preparaMossa() {
   T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null; T.mostra = null;
   if (T.legali.lunghezza === 0) {
     g.storia.push({ giocatore: g.turno, tipo: 'mossa', dadi: g.dadi.slice(), notazione: 'nessuna mossa' });
-    if (g.turno === 1) g.ultima = { giocatore: 1, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
-    messaggio(g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
+    if (g.turno === 1 || REG) g.ultima = { giocatore: g.turno, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
+    messaggio(REG ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: nessuna mossa possibile.` : g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
     disegna(); salva();
     dopo(1700, passaTurno);
     return;
   }
-  if (g.turno === 0) {
-    if (S.imp.tutor && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, 0, g.dadi, contesto(), PLY_TUTOR));
+  if (umano(g.turno)) {
+    if ((S.imp.tutor || REG) && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, g.turno, g.dadi, contesto(), PLY_TUTOR));
     T.ordine = [Math.max(...g.dadi), Math.min(...g.dadi)];
     messaggioMossa();
     disegna(); salva();
@@ -117,6 +129,7 @@ function passaTurno() {
 async function iniziaTurno() {
   const g = S.g;
   salva();
+  if (REG) { Registra.inizioTurno(); return; }
   if (g.turno === 0) {
     if (puoRaddoppiare(0)) {
       T.analisiCubo = S.imp.tutor ? sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR)) : null;
@@ -148,7 +161,7 @@ async function iniziaTurno() {
 
 function tira() {
   const g = S.g;
-  if (!g || g.fase !== 'preTiro') return;
+  if (!g || g.fase !== 'preTiro' || REG) return;
   if (g.turno === 0 && T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario }, T.analisiCubo, false);
   T.analisiCubo = null;
   g.dadi = [dado(), dado()];
@@ -158,18 +171,22 @@ function tira() {
 
 function conferma() {
   const g = S.g;
-  if (g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.passi.length !== T.legali.lunghezza || T.occupato) return;
-  const nb = applicaPassi(g.b, 0, T.passi);
-  const voce = { giocatore: 0, tipo: 'mossa', dadi: g.dadi.slice(), notazione: R.notazione(T.passi), xgid: R.xgid(g.b, 0, { ...contesto(), dadi: g.dadi }), scelte: T.legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario };
+  const p = g.turno;
+  if (!umano(p) || g.fase !== 'muovi' || !T.legali || T.passi.length !== T.legali.lunghezza || T.occupato) return;
+  if (REG) Registra.istantanea();
+  const nb = applicaPassi(g.b, p, T.passi);
+  const voce = { giocatore: p, tipo: 'mossa', dadi: g.dadi.slice(), notazione: R.notazione(T.passi), xgid: R.xgid(g.b, p, { ...contesto(), dadi: g.dadi }), scelte: T.legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario };
+  if (REG) Object.assign(voce, { bPrima: R.clona(g.b), passi: T.passi.slice() });
   g.storia.push(voce);
-  g.ultima = { giocatore: 0, passi: T.passi.slice() };
+  g.ultima = REG ? { giocatore: p, passi: T.passi.slice(), dadi: g.dadi.slice(), bPrima: R.clona(g.b) } : { giocatore: 0, passi: T.passi.slice() };
   const analisi = T.analisi;
   g.revisione = null; T.anteprima = null; T.cachePerche.clear();
-  if (analisi) valutaMossa(voce, analisi, nb, R.clona(g.b));
+  if (analisi) { const pv = valutaMossa(voce, analisi, nb, R.clona(g.b)); if (REG) Registra.traccia(pv); }
   g.b = nb;
   T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null;
   nascondiSuggerimento();
-  info(`Hai giocato ${dt(voce.dadi)}: ${voce.notazione}.`);
+  info(REG ? `${nomeDi(p)} ha giocato ${dt(voce.dadi)}: ${voce.notazione}.` : `Hai giocato ${dt(voce.dadi)}: ${voce.notazione}.`);
+  if (REG) { dopoMossa(p); return; }
   if (analisi && conPausa() && R.fuori(g.b, 0) < 15) {
     g.fase = 'revisione';
     messaggio('Tocca le mosse in classifica per vederle sulla tavola; poi tocca la tavola per far giocare il bot.');
@@ -337,6 +354,7 @@ function rispondi(accetta) {
 
 // ---------- fine partita ----------
 function fineGioco(v, valore, modo) {
+  if (REG) { Registra.fine(v, valore, modo); return; }
   const g = S.g;
   let mult = valore;
   if (modo === 'uscita' && !S.match.lunghezza && g.cubo === 1) mult = 1; // regola Jacoby
@@ -385,24 +403,25 @@ function tabellaMosse(lista, chiaveMia, quante = 5) {
 const maiuscola = t => t.charAt(0).toUpperCase() + t.slice(1);
 // "Perché la migliore è meglio di un'altra mossa": differenze misurate tra le due posizioni.
 // best e altra: righe della classifica ({ mossa, prob, mia }).
-function perche(bPrima, best, altra) {
+function perche(bPrima, best, altra, p = 0) {
   if (!best || !altra) return null;
-  const b1 = R.applicaNotazione(bPrima, 0, best.mossa), b2 = R.applicaNotazione(bPrima, 0, altra.mossa);
+  const b1 = R.applicaNotazione(bPrima, p, best.mossa), b2 = R.applicaNotazione(bPrima, p, altra.mossa);
   if (!b1 || !b2) return null;
-  const s = Spiega.confronta(bPrima, b1, b2, 0, best.prob, altra.prob);
-  const adatta = t => (altra.mia ? t : t.replace(/\bla tua\b/g, 'l\'altra'));
+  const s = Spiega.confronta(bPrima, b1, b2, p, best.prob, altra.prob);
+  const adatta = t => (altra.mia ? (REG ? t.replace(/\bla tua\b/g, 'quella giocata') : t) : t.replace(/\bla tua\b/g, 'l\'altra'));
   const pro = (s.pro.length ? s.pro : ['nessuna differenza semplice da misurare: conta la disposizione complessiva delle pedine, che gnubg valuta migliore']).map(adatta);
-  const html = `<div class="perche"><b>Perché ${esc(best.mossa)} è meglio ${altra.mia ? 'della tua' : 'di ' + esc(altra.mossa)}</b><ul>` +
+  const html = `<div class="perche"><b>Perché ${esc(best.mossa)} è meglio ${altra.mia ? (REG ? 'di quella giocata' : 'della tua') : 'di ' + esc(altra.mossa)}</b><ul>` +
     pro.map(t => `<li>${esc(maiuscola(t))}.</li>`).join('') + '</ul>' +
     (s.contro.length ? `<p class="contro">In cambio: ${esc(adatta(s.contro.join('; ')))}.</p>` : '') +
     (s.prob ? `<p class="muted">${esc(s.prob)}</p>` : '') + '</div>';
-  return { html, motivi: s.pro };
+  return { html, motivi: s.pro.map(adatta) };
 }
 
 async function valutaMossa(voce, promessa, bMia, bPrima) {
   const g = S.g;
+  const p = voce.giocatore;
   try {
-    const chiave = R.chiave(bMia, 0);
+    const chiave = R.chiave(bMia, p);
     const lista = await promessa;
     if (S.g !== g) return;
     const best = lista[0], mia = lista.find(m => m.chiave === chiave);
@@ -420,11 +439,12 @@ async function valutaMossa(voce, promessa, bMia, bPrima) {
     const indici = lista.slice(0, 5).map((m, i) => i);
     if (iMia >= 5) indici.push(iMia);
     const righe = indici.map(i => ({ pos: i + 1, mossa: lista[i].mossa, eq: lista[i].eq, prob: lista[i].prob, mia: i === iMia }));
-    g.revisione = { bPrima, bMia, righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, dadi: voce.dadi };
+    g.revisione = { bPrima, bMia, righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, dadi: voce.dadi, giocatore: p };
     Object.assign(voce, { bPrima, righe, iMia: g.revisione.iMia, totale: lista.length }); // per rivederla dal riepilogo
     if (voce.errore >= 0.005) {
-      try { const sp = perche(bPrima, righe[0], righe.find(r => r.mia)); if (sp) voce.perche = sp.motivi; } catch (e) { console.error(e); }
+      try { const sp = perche(bPrima, righe[0], righe.find(r => r.mia), p); if (sp) voce.perche = sp.motivi; } catch (e) { console.error(e); }
     }
+    if (REG) { salva(); return; }
     aggiungiFeedback({ ...giudizio(voce.errore), titolo: `Dadi ${dt(voce.dadi)}`, html, mossa: true });
     if (g.fase === 'revisione') disegna();
     salva();
@@ -484,7 +504,7 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
     const salto = i > 0 && r.pos !== rev.righe[i - 1].pos + 1 ? '<tr class="salto"><td colspan="5">⋮</td></tr>' : '';
     const cls = [r.mia ? 'mia' : '', i === sel ? 'scelta' : '', attiva ? 'tocca' : ''].filter(Boolean).join(' ');
     return salto + `<tr${cls ? ` class="${cls}"` : ''}${attiva ? ` data-i="${i}"` : ''}><td class="num">${r.pos}.</td>` +
-      `<td class="mossa">${esc(r.mossa)}${r.mia ? '<span class="tu">tu</span>' : ''}</td>` +
+      `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : 'tu'}</span>` : ''}</td>` +
       `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`}</td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${r.prob ? perc(r.prob.vince) : ''}</td></tr>`;
   }).join('');
   let html = (attiva ? '<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.</p>' : '') +
@@ -494,7 +514,7 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
   if (confronto > 0) {
     if (!T.cachePerche.has(confronto)) {
       let sp = null;
-      try { sp = perche(rev.bPrima, rev.righe[0], rev.righe[confronto]); } catch (e) { console.error(e); }
+      try { sp = perche(rev.bPrima, rev.righe[0], rev.righe[confronto], rev.giocatore || 0); } catch (e) { console.error(e); }
       T.cachePerche.set(confronto, sp);
     }
     const sp = T.cachePerche.get(confronto);
@@ -506,20 +526,24 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
 function disegnaEsame() {
   const v = voceEsame(), box = $('tutor');
   const { pos, lista } = T.esame;
-  const gz = giudizio(v.errore || 0);
+  const gz = typeof v.errore === 'number' ? giudizio(v.errore) : { cls: 'buona', etichetta: v.tipo === 'mossa' ? 'Obbligata' : '—' };
   let testo, dettaglio;
-  if (v.tipo === 'mossa') {
+  const chi = REG ? `${esc(nomeDi(v.giocatore))} ha` : 'Hai';
+  if (v.tipo === 'mossa' && !v.righe) {
+    testo = `<b>Dadi ${dt(v.dadi)}</b> · ${chi} giocato ${mossaHtml(v.notazione)}: era l'unica mossa possibile.`;
+    dettaglio = '';
+  } else if (v.tipo === 'mossa') {
     const posto = v.righe[v.iMia].pos;
-    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.errore < 0.0005 ? `${mossaHtml(v.notazione)} è la mossa migliore.` : `Hai giocato ${mossaHtml(v.notazione)}: ${posto}ª su ${v.totale}, ${num(-v.errore)} dalla migliore.`);
+    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.errore < 0.0005 ? `${REG ? esc(nomeDi(v.giocatore)) + ': ' : ''}${mossaHtml(v.notazione)} è la mossa migliore.` : `${chi} giocato ${mossaHtml(v.notazione)}: ${posto}ª su ${v.totale}, ${num(-v.errore)} dalla migliore.`);
     dettaglio = dettaglioRevisione(v, true);
   } else if (v.tipo === 'risposta') {
-    testo = `<b>Risposta al raddoppio</b> · Hai ${v.decisione === 'accetta' ? 'accettato' : 'passato'}. Giusto: <b>${esc(v.corretta)}</b>.`;
-    dettaglio = tabellaCubo(v.c, true);
+    testo = `<b>Risposta al raddoppio</b> · ${chi} ${v.decisione === 'accetta' ? 'accettato' : 'passato'}. Giusto: <b>${esc(v.corretta || '?')}</b>.`;
+    dettaglio = tabellaCubo(v.c, true, v.giocatore);
   } else {
-    testo = `<b>Cubo</b> · ${v.decisione === 'raddoppio' ? 'Hai raddoppiato' : 'Non hai raddoppiato'}. Giusto: <b>${esc(v.corretta)}</b>.`;
-    dettaglio = tabellaCubo(v.c, false);
+    testo = `<b>Cubo</b> · ${chi} ${v.decisione === 'raddoppio' ? 'raddoppiato' : 'tirato senza raddoppiare'}. Giusto: <b>${esc(v.corretta || '?')}</b>.`;
+    dettaglio = tabellaCubo(v.c, false, v.giocatore);
   }
-  box.innerHTML = `<div class="esame-testa"><b>Riesame</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
+  box.innerHTML = `<div class="esame-testa"><b>${REG ? esc(nomeDi(v.giocatore)) : 'Riesame'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
     `<span class="spazio"></span><button class="ghost" data-esame="-1"${pos ? '' : ' disabled'}>◀</button><button class="ghost" data-esame="1"${pos < lista.length - 1 ? '' : ' disabled'}>▶</button></div>` +
     `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}</div>`;
 }
@@ -528,7 +552,7 @@ function apriEsame(lista, pos) {
   T.anteprima = null;
   T.cachePerche.clear();
   const v = voceEsame();
-  messaggio(v.tipo === 'mossa' ? 'Riesame: la tavola mostra la posizione con la tua mossa; tocca le altre mosse in classifica per confrontarle.' : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
+  messaggio(v.tipo === 'mossa' ? `Riesame: la tavola mostra la posizione con la mossa ${REG ? 'giocata' : 'tua'}; tocca le altre mosse in classifica per confrontarle.` : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
   info('');
   disegna(); disegnaTutor();
 }
@@ -576,19 +600,21 @@ async function suggerimento() {
     box.innerHTML = `<p class="vuoto">Analisi non riuscita: ${esc(e.message)}</p>`;
   }
 }
-function tabellaCubo(c, risposta) {
-  if (!c) return '<p class="vuoto">Nessuna decisione di cubo possibile.</p>';
+// p: chi decide (chi raddoppia o chi risponde); nella modalità di gioco sei sempre tu.
+function tabellaCubo(c, risposta, p = 0) {
+  if (!c) return '<p class="vuoto">Analisi non disponibile.</p>';
   const righe = [['Non raddoppiare', c.nd], ['Raddoppia, accetta', c.dt], ['Raddoppia, passa', c.dp]];
   const consiglio = risposta ? (c.accettare ? 'Accetta' : 'Passa') : GnubgParse.descriviCubo(c);
-  const p = c.prob;
+  const io = REG ? esc(nomeDi(p)) : 'Tu', lui = REG ? esc(nomeDi(1 - p)) : 'il bot';
+  const pr = c.prob;
   const prob = risposta
-    ? `Tu vinci ${ilPerc(p.perde)} (gammon ${perc(p.perdeGammon)}), il bot ${ilPerc(p.vince)} (gammon ${perc(p.vinceGammon)}).`
-    : `Tu vinci ${ilPerc(p.vince)} (gammon ${perc(p.vinceGammon)}), il bot ${ilPerc(p.perde)} (gammon ${perc(p.perdeGammon)}).`;
+    ? `${io} vince ${ilPerc(pr.perde)} (gammon ${perc(pr.perdeGammon)}), ${lui} ${ilPerc(pr.vince)} (gammon ${perc(pr.vinceGammon)}).`
+    : `${io} vince ${ilPerc(pr.vince)} (gammon ${perc(pr.vinceGammon)}), ${lui} ${ilPerc(pr.perde)} (gammon ${perc(pr.perdeGammon)}).`;
   return `<p class="grande">${esc(consiglio)}</p><table class="lista-mosse">` +
     righe.map(([n, v]) => `<tr><td>${n}</td><td class="num">${num(v)}</td></tr>`).join('') +
     `</table><p class="vuoto">${prob} Equity dal punto di vista di chi raddoppia.</p>`;
 }
-function nascondiSuggerimento() { $('cardSuggerimento').hidden = true; }
+function nascondiSuggerimento() { if ($('cardSuggerimento')) $('cardSuggerimento').hidden = true; }
 
 // ---------- input sulla tavola ----------
 function compatibili() {
@@ -630,15 +656,16 @@ function messaggioMossa() {
   const g = S.g;
   if (mossaCompleta()) { messaggio('Mossa completa: tocca i dadi per confermare, oppure Annulla.'); return; }
   const r = dadiRimasti();
-  const inizio = T.passi.length ? '' : `Hai tirato ${dt(g.dadi)}: `;
+  const inizio = T.passi.length ? '' : REG ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: ` : `Hai tirato ${dt(g.dadi)}: `;
   messaggio(inizio + (r.length > 1 && r[0] !== r[1]
     ? `tocca una pedina per muovere il ${r[0]} (tocca i dadi per usare prima il ${r[1]}), o trascinala.`
     : `tocca una pedina per muovere il ${r[0]}, o trascinala.`));
 }
 // Tocco su una pedina: la muove del primo dado disponibile (se con quello non può, del secondo).
-function tocca(zona) {
+function tocca(zonaTavola) {
   const g = S.g;
-  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato || mossaCompleta() || zona === null || zona === 0) return;
+  if (!g || !umano(g.turno) || g.fase !== 'muovi' || !T.legali || T.occupato || mossaCompleta() || zonaTavola === null || zonaTavola === 0) return;
+  const p = g.turno, zona = daTavola(p, zonaTavola);
   const k = T.passi.length, comp = compatibili();
   for (const d of new Set(dadiRimasti())) {
     const seq = comp.find(x => x.passi[k].da === zona && x.passi[k].dado === d);
@@ -651,8 +678,8 @@ function tocca(zona) {
       return;
     }
   }
-  const b = applicaPassi(g.b, 0, T.passi);
-  if (b[0][zona === 25 ? 24 : zona - 1] > 0) messaggio('Questa pedina non può muovere con i dadi rimasti.');
+  const b = applicaPassi(g.b, p, T.passi);
+  if (b[p][zona === 25 ? 24 : zona - 1] > 0) messaggio('Questa pedina non può muovere con i dadi rimasti.');
 }
 // Trascinamento: porta la pedina sulla destinazione scelta (anche usando entrambi i dadi).
 function muoviVerso(da, z) {
@@ -665,11 +692,11 @@ function muoviVerso(da, z) {
 function toccaDadi() {
   const g = S.g;
   if (g && g.fase === 'revisione') { via(); return; } // in revisione i dadi fanno da «Gioca il bot»
-  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato || !T.legali.lunghezza) return;
+  if (!g || !umano(g.turno) || g.fase !== 'muovi' || !T.legali || T.occupato || !T.legali.lunghezza) return;
   if (mossaCompleta()) { conferma(); return; }
   if (g.dadi[0] !== g.dadi[1]) { T.ordine.reverse(); messaggioMossa(); disegna(); }
 }
-const sulDadi = (x, y) => S.g && S.g.turno === 0 && (S.g.fase === 'muovi' || S.g.fase === 'revisione') && S.g.dadi && Math.abs(x - (RX + 3 * PW)) <= 64 && Math.abs(y - CY) <= 34;
+const sulDadi = (x, y) => S.g && umano(S.g.turno) && (S.g.fase === 'muovi' || S.g.fase === 'revisione') && S.g.dadi && Math.abs(x - (S.g.turno === 0 ? RX : LX) - 3 * PW) <= 64 && Math.abs(y - CY) <= 34;
 function annulla() {
   if (!T.gruppi.length) return;
   T.passi.splice(T.passi.length - T.gruppi.pop());
@@ -745,12 +772,16 @@ function mossaSvg(u) {
 // Mossa da mostrare sulla tavola durante la revisione: quella scelta in classifica, altrimenti la tua.
 function anteprima() {
   const { rev } = revAttiva();
+  const p = (rev && rev.giocatore) || 0;
+  // nel riesame di una mossa obbligata (senza classifica) si mostra la mossa giocata
+  const v = voceEsame();
+  if (!rev && v && v.tipo === 'mossa' && v.passi && v.bPrima) return { b: applicaPassi(v.bPrima, v.giocatore, v.passi), passi: v.passi, bPrima: v.bPrima, p: v.giocatore };
   if (!rev) return null;
   const i = T.anteprima ?? (T.esame ? rev.iMia : null);
   if (i === null) return null;
   const r = rev.righe[i];
-  const x = r && R.passiDaNotazione(rev.bPrima, 0, r.mossa);
-  return x ? { b: x.b, passi: x.passi, bPrima: rev.bPrima, riga: r, i } : null;
+  const x = r && R.passiDaNotazione(rev.bPrima, p, r.mossa);
+  return x ? { b: x.b, passi: x.passi, bPrima: rev.bPrima, riga: r, i, p } : null;
 }
 
 function disegna() {
@@ -759,17 +790,20 @@ function disegna() {
   if (!g) { svg.innerHTML = ''; disegnaAzioni(); return; }
   const esame = voceEsame();
   const ant = g.fase === 'revisione' || esame ? anteprima() : null;
-  const b = ant ? ant.b : esame && esame.bPrima ? esame.bPrima : T.mostra || (T.passi.length ? applicaPassi(g.b, 0, T.passi) : g.b);
-  const mioTurno = g.turno === 0 && g.fase === 'muovi' && T.legali && !T.occupato;
-  const src = mioTurno ? sorgenti() : new Set();
-  const dest = mioTurno && T.sel !== null ? destinazioni(T.sel) : new Map();
+  const pg = g.turno === 1 ? 1 : 0; // chi sta muovendo (nella modalità di gioco, se tocca a te è 0)
+  const b = ant ? ant.b : esame && esame.bPrima ? esame.bPrima : T.mostra || (T.passi.length ? applicaPassi(g.b, pg, T.passi) : g.b);
+  const mioTurno = umano(g.turno) && g.fase === 'muovi' && T.legali && !T.occupato;
+  // sorgenti, selezione e destinazioni sono nella numerazione di chi muove: le porto in quella della tavola
+  const src = new Set(mioTurno ? [...sorgenti()].map(k => aTavola(pg, k)) : []);
+  const dest = new Map(mioTurno && T.sel !== null ? [...destinazioni(T.sel).entries()].map(([k, v]) => [aTavola(pg, k), v]) : []);
+  const selT = mioTurno && T.sel !== null ? aTavola(pg, T.sel) : null;
   svg.classList.toggle('trascinabile', !!mioTurno);
   const trascino = T.drag && T.drag.mosso;
   // posizione da disegnare: durante il trascinamento la pedina presa non è più sul suo punto
   const bVis = trascino ? R.clona(b) : b;
-  if (trascino) bVis[0][T.drag.da === 25 ? 24 : T.drag.da - 1]--;
-  const u = ant ? { giocatore: 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
-  const [fantasmi, frecce] = !T.passi.length && !trascino && u && (u.giocatore === 1 || ant) ? mossaSvg(u) : ['', ''];
+  if (trascino) bVis[pg][T.drag.da === 25 ? 24 : T.drag.da - 1]--;
+  const u = ant ? { giocatore: ant.p || 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
+  const [fantasmi, frecce] = !T.passi.length && !trascino && u && (u.giocatore === 1 || ant || REG) ? mossaSvg(u) : ['', ''];
   const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];
   // telaio, panno, vassoio
@@ -788,7 +822,7 @@ function disegna() {
   for (let q = 1; q <= 24; q++) {
     const x = xPunto(q), alto = inAlto(q);
     let colore = null, op = 0;
-    if (T.sel === q) { colore = COL.oro; op = 0.35; } else if (src.has(q) && T.sel === null) { colore = COL.oro; op = 0.16; }
+    if (selT === q) { colore = COL.oro; op = 0.35; } else if (src.has(q) && selT === null) { colore = COL.oro; op = 0.16; }
     if (dest.has(q)) { colore = COL.verde; op = 0.28; }
     if (colore) o.push(`<rect x="${x - PW / 2}" y="${alto ? TOP : CY}" width="${PW}" height="${alto ? CY - TOP : BOT - CY}" fill="${colore}" opacity="${op}"/>`);
   }
@@ -799,17 +833,17 @@ function disegna() {
     const n0 = bVis[0][q - 1], n1 = bVis[1][24 - q], n = n0 || n1;
     if (!n) continue;
     const chiara = n0 > 0, x = xPunto(q), vis = Math.min(n, 5);
-    for (let i = 0; i < vis; i++) o.push(pedina(x, yPedina(q, i), chiara, T.sel === q && i === vis - 1));
+    for (let i = 0; i < vis; i++) o.push(pedina(x, yPedina(q, i), chiara, selT === q && i === vis - 1));
     if (n > 5) o.push(numeroPila(x, yPedina(q, 4), n, chiara));
   }
   // barra
   const bx = BX + BW / 2;
   o.push(`<rect x="${BX}" y="16" width="${BW}" height="608" fill="${COL.telaio}"/>`);
-  if (T.sel === 25) o.push(`<rect x="${BX}" y="${TOP}" width="${BW}" height="${CY - TOP}" fill="${COL.oro}" opacity=".35"/>`);
-  for (let i = 0; i < bVis[0][24]; i++) o.push(pedina(bx, CY - 44 - Math.min(i, 3) * 40, true, T.sel === 25 && i === bVis[0][24] - 1));
+  if (selT === 25) o.push(`<rect x="${BX}" y="${pg === 0 ? TOP : CY}" width="${BW}" height="${pg === 0 ? CY - TOP : BOT - CY}" fill="${COL.oro}" opacity=".35"/>`);
+  for (let i = 0; i < bVis[0][24]; i++) o.push(pedina(bx, CY - 44 - Math.min(i, 3) * 40, true, selT === 25 && pg === 0 && i === bVis[0][24] - 1));
   if (bVis[0][24] > 4) o.push(numeroPila(bx, CY - 44 - 3 * 40, bVis[0][24], true));
-  for (let i = 0; i < b[1][24]; i++) o.push(pedina(bx, CY + 44 + Math.min(i, 3) * 40, false));
-  if (b[1][24] > 4) o.push(numeroPila(bx, CY + 44 + 3 * 40, b[1][24], false));
+  for (let i = 0; i < bVis[1][24]; i++) o.push(pedina(bx, CY + 44 + Math.min(i, 3) * 40, false, selT === 25 && pg === 1 && i === bVis[1][24] - 1));
+  if (bVis[1][24] > 4) o.push(numeroPila(bx, CY + 44 + 3 * 40, bVis[1][24], false));
   // vassoio: pedine uscite (tue in basso, del bot in alto)
   const f0 = R.fuori(b, 0), f1 = R.fuori(b, 1);
   for (let i = 0; i < f0; i++) o.push(`<rect x="${TX + 5}" y="${BOT - 6 - (i + 1) * 15}" width="${TW - 10}" height="13" rx="3" fill="${COL.chiara}" stroke="${COL.bordoChiara}"/>`);
@@ -817,17 +851,18 @@ function disegna() {
   const contatore = (y, n) => `<text x="${TX + TW / 2}" y="${y}" text-anchor="middle" font-size="19" font-weight="800" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke" font-family="system-ui">${n}</text>`;
   if (f0) o.push(contatore(BOT - 6 - f0 * 15 - 7, f0));
   if (f1) o.push(contatore(TOP + 6 + f1 * 15 + 19, f1));
-  if (dest.has(0)) o.push(`<rect x="${TX}" y="${CY}" width="${TW}" height="${BOT - CY}" rx="4" fill="${COL.verde}" opacity=".45"/>`);
+  if (dest.has(0)) o.push(`<rect x="${TX}" y="${pg === 0 ? CY : TOP}" width="${TW}" height="${pg === 0 ? BOT - CY : CY - TOP}" rx="4" fill="${COL.verde}" opacity=".45"/>`);
   // segnaposto delle destinazioni
   for (const q of dest.keys()) {
     if (q === 0) continue;
-    o.push(`<circle cx="${xPunto(q)}" cy="${yPedina(q, Math.min(b[0][q - 1], 4))}" r="${RAGGIO - 4}" fill="none" stroke="${COL.verde}" stroke-width="4" stroke-dasharray="7 5"/>`);
+    const k = daTavola(pg, q);
+    o.push(`<circle cx="${xPunto(q)}" cy="${yPedina(q, Math.min(b[pg][k - 1], 4))}" r="${RAGGIO - 4}" fill="none" stroke="${COL.verde}" stroke-width="4" stroke-dasharray="7 5"/>`);
   }
   // dadi (a destra i tuoi, a sinistra quelli del bot)
   if (g.dadi && g.fase !== 'fine') {
     const cx = g.turno === 0 ? RX + 3 * PW : LX + 3 * PW;
     const usati = T.passi.map(s => s.dado);
-    const mie = g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
+    const mie = umano(g.turno) && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
     const [d1, d2] = mie && T.ordine ? T.ordine : g.dadi;
     if (mie && mossaCompleta()) {
       o.push(`<rect x="${cx - 64}" y="${CY - 32}" width="128" height="64" rx="12" fill="${COL.verde}" fill-opacity=".18" stroke="${COL.verde}" stroke-width="4"/>`);
@@ -838,16 +873,17 @@ function disegna() {
     if (d1 === d2) {
       const resto = 4 - usati.length;
       o.push(dadoSvg(cx - 30, CY, d1, resto < 1), dadoSvg(cx + 30, CY, d2, resto < 2));
-      if (g.turno === 0 && resto > 0 && resto < 4) o.push(`<text x="${cx + 64}" y="${CY + 7}" font-size="20" fill="#fff" font-weight="700">×${resto}</text>`);
+      if (umano(g.turno) && resto > 0 && resto < 4) o.push(`<text x="${cx + 64}" y="${CY + 7}" font-size="20" fill="#fff" font-weight="700">×${resto}</text>`);
     } else {
       o.push(dadoSvg(cx - 30, CY, d1, usati.includes(d1)), dadoSvg(cx + 30, CY, d2, usati.includes(d2)));
     }
   }
   // nel riesame: i dadi della mossa che stai guardando
-  if (esame && esame.dadi) o.push(dadoSvg(RX + 3 * PW - 30, CY, Math.max(...esame.dadi)), dadoSvg(RX + 3 * PW + 30, CY, Math.min(...esame.dadi)));
-  // dadi dell'ultimo tiro del bot, in trasparenza, mentre tocca a te
-  if (g.turno === 0 && u && u.giocatore === 1 && u.dadi && g.fase !== 'fine') {
-    o.push(dadoSvg(LX + 3 * PW - 30, CY, u.dadi[0], false, 0.5), dadoSvg(LX + 3 * PW + 30, CY, u.dadi[1], false, 0.5));
+  if (esame && esame.dadi) { const ex = (esame.giocatore === 1 ? LX : RX) + 3 * PW; o.push(dadoSvg(ex - 30, CY, Math.max(...esame.dadi)), dadoSvg(ex + 30, CY, Math.min(...esame.dadi))); }
+  // dadi dell'ultimo tiro dell'avversario, in trasparenza, sul suo lato
+  if (u && !ant && u.dadi && u.giocatore !== g.turno && g.fase !== 'fine' && (REG || (g.turno === 0 && u.giocatore === 1))) {
+    const ux = (u.giocatore === 1 ? LX : RX) + 3 * PW;
+    o.push(dadoSvg(ux - 30, CY, u.dadi[0], false, 0.5), dadoSvg(ux + 30, CY, u.dadi[1], false, 0.5));
   }
   // frecce della mossa del bot
   o.push(frecce);
@@ -866,14 +902,16 @@ function disegna() {
   o.push(`<rect class="zona" data-z="0" x="${TX - 4}" y="0" width="${TW + 12}" height="640" fill="transparent"/>`);
   // pedina trascinata (segue il dito)
   if (trascino) o.push(`<g id="volante" transform="translate(${T.drag.x.toFixed(1)},${T.drag.y.toFixed(1)})" pointer-events="none">` +
-    `<circle r="${RAGGIO + 3}" cy="5" fill="#000" opacity=".3"/>${pedina(0, 0, true, true)}</g>`);
+    `<circle r="${RAGGIO + 3}" cy="5" fill="#000" opacity=".3"/>${pedina(0, 0, pg === 0, true)}</g>`);
   svg.innerHTML = o.join('');
   document.body.classList.toggle('in-revisione', g.fase === 'revisione' || !!esame);
+  document.body.classList.toggle('partita-finita', g.fase === 'fine');
   disegnaInfo(b);
   disegnaAzioni();
 }
 
 function disegnaInfo(b) {
+  if (REG) { Registra.info(b); return; }
   const m = S.match;
   $('sottotitolo').textContent = (T.motorePronto ? '' : 'Carico il motore… · ') + `Bot: ${nomeLivello(S.imp.livello)}` + (S.imp.tutor ? ' · tutor attivo' : '');
   $('punteggio').innerHTML = m.lunghezza
@@ -883,6 +921,7 @@ function disegnaInfo(b) {
 }
 
 function disegnaAzioni() {
+  if (REG) { Registra.azioni(); return; }
   const g = S.g, box = $('azioni');
   const bottoni = [];
   const btn = (testo, azione, cls = '', disab = false) => bottoni.push(`<button class="${cls}" data-a="${azione}"${disab ? ' disabled' : ''}>${testo}</button>`);
@@ -897,8 +936,9 @@ function disegnaAzioni() {
   } else btn(g.turno === 1 ? 'Gioca il bot…' : 'Attendi…', 'niente', 'ghost', true);
   box.innerHTML = bottoni.join('');
   const decidoIo = g && ((g.turno === 0 && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(0)))) || g.fase === 'risposta');
-  $('btnSuggerimento').disabled = !decidoIo || T.occupato;
+  if ($('btnSuggerimento')) $('btnSuggerimento').disabled = !decidoIo || T.occupato;
   const u = g && g.ultima;
+  if (!$('btnRivedi')) return;
   $('btnRivedi').hidden = !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
   $('btnRivedi').disabled = T.occupato;
 }
@@ -916,6 +956,7 @@ function valutaLivello(tasso) {
   return scala.find(([s]) => tasso < s)[1];
 }
 function mostraFine() {
+  if (REG) { Registra.mostraFine(); return; }
   const g = S.g;
   if (!g || g.fase !== 'fine') return;
   const vinto = g.vincitore === 0;
@@ -970,7 +1011,7 @@ function apriImpostazioni() {
   $('impPausa').checked = S.imp.pausa !== false;
   $('dlgImpostazioni').showModal();
 }
-$('dlgImpostazioni').addEventListener('close', () => {
+su('dlgImpostazioni', 'close', () => {
   S.imp.livello = $('impLivello').value;
   S.imp.tutor = $('impTutor').checked;
   S.imp.pausa = $('impPausa').checked;
@@ -997,9 +1038,9 @@ function apriNuovo() {
   $('dlgNuovo').returnValue = '';
   $('dlgNuovo').showModal();
 }
-$('nuovoTipo').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { SCELTA.tipo = b.dataset.t; disegnaNuovo(); } });
-$('nuovoPunti').addEventListener('click', e => { const b = e.target.closest('button[data-n]'); if (b) { SCELTA.punti = +b.dataset.n; disegnaNuovo(); } });
-$('dlgNuovo').addEventListener('close', () => {
+su('nuovoTipo', 'click', e => { const b = e.target.closest('button[data-t]'); if (b) { SCELTA.tipo = b.dataset.t; disegnaNuovo(); } });
+su('nuovoPunti', 'click', e => { const b = e.target.closest('button[data-n]'); if (b) { SCELTA.punti = +b.dataset.n; disegnaNuovo(); } });
+su('dlgNuovo', 'close', () => {
   if ($('dlgNuovo').returnValue !== 'inizia') return;
   const m = S.match;
   const inCorso = (S.g && S.g.fase !== 'fine') || (m.lunghezza && !m.finito && (m.punteggio[0] || m.punteggio[1]));
@@ -1013,8 +1054,8 @@ $('dlgNuovo').addEventListener('close', () => {
 });
 // dopo una partita: la prossima, oppure (a match finito) la scelta del nuovo match
 function avanti() { if (S.match.finito) apriNuovo(); else nuovaPartita(); }
-$('dlgFine').addEventListener('close', () => { if ($('dlgFine').returnValue === 'avanti') avanti(); });
-$('btnNuovoMatch').addEventListener('click', apriNuovo);
+su('dlgFine', 'close', () => { if ($('dlgFine').returnValue === 'avanti') avanti(); });
+su('btnNuovoMatch', 'click', apriNuovo);
 
 // ---------- eventi ----------
 // Tocco tollerante: sul telefono le punte sono strette, quindi un tocco vale per la zona valida
@@ -1026,9 +1067,11 @@ function zonaToccata(x, y) {
     for (let q = 1; q <= 24; q++) if (Math.abs(xPunto(q) - x) <= PW / 2 && inAlto(q) === (y < CY)) zona = q;
   }
   const g = S.g;
-  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato) return zona;
-  const candidati = new Set(sorgenti());
-  if (T.sel !== null) for (const d of destinazioni(T.sel).keys()) candidati.add(d);
+  if (!g || !umano(g.turno) || g.fase !== 'muovi' || !T.legali || T.occupato) return zona;
+  // candidati nella numerazione della tavola
+  const pg = g.turno;
+  const candidati = new Set([...sorgenti()].map(k => aTavola(pg, k)));
+  if (T.sel !== null) for (const d of destinazioni(T.sel).keys()) candidati.add(aTavola(pg, d));
   if (candidati.has(zona)) return zona;
   let migliore = zona, distanza = Infinity;
   for (const z of candidati) {
@@ -1044,15 +1087,17 @@ function puntoSvg(e) {
   pt.x = e.clientX; pt.y = e.clientY;
   return pt.matrixTransform(svg.getScreenCTM().inverse());
 }
-// Dove è stata lasciata la pedina trascinata: la destinazione valida più vicina.
+// Dove è stata lasciata la pedina trascinata: la destinazione valida più vicina (nella numerazione di chi muove).
 function zonaRilascio(x, y, da) {
+  const pg = S.g.turno;
   let migliore = null, distanza = Infinity;
   for (const z of destinazioni(da).keys()) {
     let d;
     if (z === 0) d = x >= TX - 40 ? 0 : Infinity;
     else {
-      if (inAlto(z) !== (y < CY)) continue;
-      d = Math.abs(xPunto(z) - x);
+      const q = aTavola(pg, z);
+      if (inAlto(q) !== (y < CY)) continue;
+      d = Math.abs(xPunto(q) - x);
       if (d > PW * 1.3) continue;
     }
     if (d < distanza) { distanza = d; migliore = z; }
@@ -1065,10 +1110,10 @@ tavola.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   T.premuto = { cx: e.clientX, cy: e.clientY };
   const g = S.g;
-  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato) return;
+  if (!g || !umano(g.turno) || g.fase !== 'muovi' || !T.legali || T.occupato) return;
   const p = puntoSvg(e);
   if (sulDadi(p.x, p.y)) return;
-  const z = zonaToccata(p.x, p.y);
+  const z = daTavola(g.turno, zonaToccata(p.x, p.y));
   if (z !== null && z !== 0 && sorgenti().has(z)) {
     T.drag = { da: z, x: p.x, y: p.y, mosso: false };
     try { tavola.setPointerCapture(e.pointerId); } catch (err) { /* niente */ }
@@ -1100,7 +1145,7 @@ tavola.addEventListener('pointerup', e => {
   if (!T.premuto) return;
   T.premuto = null;
   const g = S.g;
-  if (g && !T.occupato && !T.esame) {
+  if (g && !T.occupato && !T.esame && !REG) {
     if (g.fase === 'revisione') { via(); return; }
     if (g.turno === 0 && g.fase === 'preTiro') { tira(); return; }
   }
@@ -1108,15 +1153,16 @@ tavola.addEventListener('pointerup', e => {
   tocca(zonaToccata(p.x, p.y));
 });
 tavola.addEventListener('pointercancel', () => { T.premuto = null; if (T.drag) { T.drag = null; disegna(); } });
-$('btnRivedi').addEventListener('click', rivediMossaBot);
-$('fineCorpo').addEventListener('click', e => {
+su('btnRivedi', 'click', rivediMossaBot);
+su('fineCorpo', 'click', e => {
+  if (REG && Registra.clicRiepilogo(e)) return;
   const li = e.target.closest('li[data-k]');
   if (!li) return;
   $('dlgFine').close('esame');
   apriEsame(T.rivedibili, +li.dataset.k);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
-$('tutor').addEventListener('click', e => {
+su('tutor', 'click', e => {
   const nav = e.target.closest('button[data-esame]');
   if (nav && T.esame) { apriEsame(T.esame.lista, T.esame.pos + +nav.dataset.esame); return; }
   const tr = e.target.closest('tr[data-i]');
@@ -1124,16 +1170,17 @@ $('tutor').addEventListener('click', e => {
   if (!tr || !attiva || !rev) return;
   T.anteprima = +tr.dataset.i;
   const r = rev.righe[T.anteprima];
-  info(r.mia ? 'Sulla tavola: la tua mossa.' : `Sulla tavola: ${r.pos}ª ${r.mossa}${r.pos === 1 ? ' (la migliore)' : ''}.`);
+  info(r.mia ? `Sulla tavola: la mossa ${REG ? 'giocata' : 'tua'}.` : `Sulla tavola: ${r.pos}ª ${r.mossa}${r.pos === 1 ? ' (la migliore)' : ''}.`);
   disegna(); disegnaTutor();
 });
-$('azioni').addEventListener('click', e => {
+su('azioni', 'click', e => {
   const a = e.target.closest('button')?.dataset.a;
   const azioni = { riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo };
-  if (azioni[a]) azioni[a]();
+  const f = (REG && Registra.comandi[a]) || azioni[a];
+  if (f) f();
 });
-$('btnSuggerimento').addEventListener('click', suggerimento);
-$('btnImpostazioni').addEventListener('click', apriImpostazioni);
+su('btnSuggerimento', 'click', suggerimento);
+su('btnImpostazioni', 'click', apriImpostazioni);
 
 // altezza dell'intestazione, per la tavola fissa durante la revisione sul telefono
 function misuraIntestazione() { document.documentElement.style.setProperty('--alt-header', document.querySelector('header').offsetHeight + 'px'); }
@@ -1143,6 +1190,7 @@ misuraIntestazione();
 // ---------- avvio / ripresa ----------
 Motore.pronto.then(() => { T.motorePronto = true; disegnaInfo(); });
 function riprendi() {
+  if (REG) { Registra.avvio(); return; }
   const g = S.g;
   disegnaTutor();
   if (!g) { nuovaPartita(); return; }

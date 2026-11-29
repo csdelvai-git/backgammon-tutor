@@ -1,9 +1,9 @@
 // Service worker di Backgammon Tutor: funziona anche offline.
 // Il motore (file grandi, cambiano solo con una nuova versione) è servito dalla cache;
 // il resto prima dalla rete, per ricevere gli aggiornamenti.
-const CACHE = 'bg-tutor-v2';
+const CACHE = 'bg-tutor-v3';
 const MOTORE = ['motore/gnubg.js', 'motore/gnubg.wasm', 'motore/gnubg.data', 'motore/worker.js'];
-const APP = ['./', 'index.html', 'manifest.json', 'icona-192.png', 'icona-512.png', 'js/regole.js', 'js/gnubg-parse.js', 'js/spiega.js', 'js/motore.js', 'js/app.js'];
+const APP = ['./', 'index.html', 'registra.html', 'stile.css', 'manifest.json', 'icona-192.png', 'icona-512.png', 'js/regole.js', 'js/gnubg-parse.js', 'js/spiega.js', 'js/motore.js', 'js/registra.js', 'js/app.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll([...APP, ...MOTORE]))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('bg-tutor-') && k !== CACHE).map(k => caches.delete(k)))));
