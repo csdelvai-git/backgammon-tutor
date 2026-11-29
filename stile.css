@@ -120,3 +120,29 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
   .colonna-tavola{grid-column:1} .colonna-tutor{grid-column:2;position:sticky;top:70px}
 }
 @media (min-width:1180px){ main{max-width:1120px;grid-template-columns:minmax(0,1fr) 390px} }
+
+/* lista delle mosse a sinistra: solo su schermi larghi e se attivata */
+.colonna-storia{display:none}
+@media (min-width:1280px){
+  body.con-storico main{max-width:1560px;grid-template-columns:250px minmax(0,1fr) 390px}
+  body.con-storico .colonna-storia{display:block;grid-column:1;position:sticky;top:70px}
+  body.con-storico .colonna-tavola{grid-column:2}
+  body.con-storico .colonna-tutor{grid-column:3}
+}
+.colonna-storia .card{padding:12px 10px 8px}
+.colonna-storia h2{padding:0 4px}
+.colonna-storia h2 button{min-height:30px;padding:4px 10px;font-size:12.5px}
+.lista-storia{list-style:none;margin:0;padding:0;max-height:calc(100vh - 160px);overflow:auto;font-size:13.5px}
+.riga-storia{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:8px;line-height:1.25}
+.riga-storia + .riga-storia{border-top:1px solid var(--line)}
+.riga-storia.tocca{cursor:pointer}
+.riga-storia.tocca:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.riga-storia.sel{background:color-mix(in srgb,#5cc8ff 22%,transparent);box-shadow:inset 0 0 0 2px #5cc8ff}
+.riga-storia .pallino{width:11px;height:11px;border-radius:50%;flex:none;border:1.5px solid #6b5c45}
+.riga-storia.g0 .pallino{background:#f7f1e3}
+.riga-storia.g1 .pallino{background:#2a2724;border-color:#000}
+.riga-storia .chi{color:var(--muted);font-size:12px;min-width:30px;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.riga-storia .testo{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;flex:1;min-width:0}
+.riga-storia .segno{font-weight:800;font-size:13px}
+.segno.dubbia{color:var(--warn)} .segno.errore{color:var(--bad)} .segno.grave{color:var(--worst)}
+.lista-storia .vuoto{padding:6px;font-size:13px}

@@ -137,7 +137,7 @@ const Registra = (() => {
   }
   function indietro() {
     const g = S.g;
-    if (!g || !g.annulla.length) return;
+    if (!g || !g.annulla.length || T.esame) return;
     if (g.inCassa) { messaggio('La partita è già stata aggiunta alla giornata della Cassa: non si può più annullare.'); return; }
     const x = JSON.parse(g.annulla.pop());
     Object.assign(g, { b: x.b, turno: x.turno, inizia: x.inizia, dadi: x.dadi, cubo: x.cubo, proprietario: x.proprietario, fase: x.fase, ultima: x.ultima });
@@ -469,6 +469,11 @@ const Registra = (() => {
   }
   function azioni() {
     const g = S.g, box = $('azioni'), pan = $('pannello');
+    if (T.esame && g && g.fase !== 'fine') { // si sta guardando il passato a partita in corso
+      box.innerHTML = '<button class="primary" data-a="torna">◀ Torna alla partita</button>';
+      pan.innerHTML = '';
+      return;
+    }
     const b = [];
     const btn = (testo, a, cls = '', dis = false) => b.push(`<button class="${cls}" data-a="${a}"${dis ? ' disabled' : ''}>${testo}</button>`);
     let pannello = '';
