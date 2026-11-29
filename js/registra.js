@@ -112,7 +112,7 @@ const Registra = (() => {
       case 'apertura': messaggio("Tiro d'apertura: chi inizia e con quali dadi?"); disegna(); break;
       case 'preTiro': inizioTurno(); break;
       case 'muovi': preparaMossa(); break;
-      case 'risposta': messaggio(`${nome(g.turno)} raddoppia a ${g.cubo * 2}: ${nome(1 - g.turno)} accetta o passa?`); disegna(); break;
+      case 'risposta': messaggio(`${nome(g.turno)} raddoppia a ${g.cubo * 2}: ${nome(1 - g.turno)} tocca il cubo per accettare, oppure passa.`); disegna(); break;
       default: disegna(); concludi(g);
     }
   }
@@ -224,7 +224,7 @@ const Registra = (() => {
     T.analisiCubo = null;
     T.analisiRisposta = analisi;
     g.fase = 'risposta';
-    messaggio(`${nome(p)} raddoppia a ${g.cubo * 2}: ${nome(1 - p)} accetta o passa?`);
+    messaggio(`${nome(p)} raddoppia a ${g.cubo * 2}: ${nome(1 - p)} tocca il cubo per accettare, oppure passa.`);
     disegna(); salva();
   }
   function rispondi(accetta) {

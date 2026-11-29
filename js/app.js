@@ -136,9 +136,9 @@ async function iniziaTurno() {
       messaggio('Tocca a te: tocca la tavola per tirare i dadi, oppure raddoppia.');
       disegna();
     } else {
-      messaggio('Tocca a te…');
+      // niente tiro automatico: tiri tu, così intanto vedi la mossa del bot
+      messaggio('Tocca a te: tocca la tavola per tirare i dadi.');
       disegna();
-      dopo(600, tira);
     }
     return;
   }
@@ -253,7 +253,7 @@ async function mossaBot() {
   g.storia.push({ giocatore: 1, tipo: 'mossa', dadi, notazione });
   g.b = scelta.b; T.mostra = null; T.occupato = false;
   g.ultima = { giocatore: 1, passi: scelta.passi, dadi, bPrima };
-  info(`Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato: segui le frecce).`);
+  info(`Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato).`);
   dopoMossa(1);
 }
 
@@ -327,7 +327,7 @@ function botRaddoppia(c) {
   g.fase = 'risposta';
   g.storia.push({ giocatore: 1, tipo: 'raddoppio', cubo: g.cubo * 2 });
   preparaRisposta(c);
-  messaggio(`Il bot raddoppia a ${g.cubo * 2}: accetti o passi?`);
+  messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`);
   disegna(); salva();
 }
 function preparaRisposta(c) {
@@ -769,6 +769,16 @@ function mossaSvg(u) {
   return [sotto.join(''), sopra.join('')];
 }
 
+// Raddoppio in attesa di risposta da una persona: dove disegnare il cubo offerto (lato di chi risponde).
+function cuboOfferto() {
+  const g = S.g;
+  if (!g || g.fase !== 'risposta' || T.esame) return null;
+  const chiRisponde = 1 - g.turno;
+  if (!umano(chiRisponde)) return null;
+  return { x: (chiRisponde === 0 ? RX : LX) + 3 * PW, chi: chiRisponde };
+}
+const sulCuboOfferto = (x, y) => { const c = cuboOfferto(); return c && Math.abs(x - c.x) <= 56 && Math.abs(y - CY) <= 56; };
+
 // Mossa da mostrare sulla tavola durante la revisione: quella scelta in classifica, altrimenti la tua.
 function anteprima() {
   const { rev } = revAttiva();
@@ -803,7 +813,9 @@ function disegna() {
   const bVis = trascino ? R.clona(b) : b;
   if (trascino) bVis[pg][T.drag.da === 25 ? 24 : T.drag.da - 1]--;
   const u = ant ? { giocatore: ant.p || 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
-  const [fantasmi, frecce] = !T.passi.length && !trascino && u && (u.giocatore === 1 || ant || REG) ? mossaSvg(u) : ['', ''];
+  // la mossa dell'avversario resta sulla tavola finché chi è di turno non ha tirato i dadi (o mentre la si rivede)
+  const tirato = umano(g.turno) && g.fase === 'muovi' && u && u.giocatore !== g.turno && !ant && !T.ultimaVis;
+  const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || ant || REG) ? mossaSvg(u) : ['', ''];
   const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];
   // telaio, panno, vassoio
@@ -881,7 +893,7 @@ function disegna() {
   // nel riesame: i dadi della mossa che stai guardando
   if (esame && esame.dadi) { const ex = (esame.giocatore === 1 ? LX : RX) + 3 * PW; o.push(dadoSvg(ex - 30, CY, Math.max(...esame.dadi)), dadoSvg(ex + 30, CY, Math.min(...esame.dadi))); }
   // dadi dell'ultimo tiro dell'avversario, in trasparenza, sul suo lato
-  if (u && !ant && u.dadi && u.giocatore !== g.turno && g.fase !== 'fine' && (REG || (g.turno === 0 && u.giocatore === 1))) {
+  if (u && !ant && !tirato && !cuboOfferto() && u.dadi && u.giocatore !== g.turno && g.fase !== 'fine' && (REG || (g.turno === 0 && u.giocatore === 1))) {
     const ux = (u.giocatore === 1 ? LX : RX) + 3 * PW;
     o.push(dadoSvg(ux - 30, CY, u.dadi[0], false, 0.5), dadoSvg(ux + 30, CY, u.dadi[1], false, 0.5));
   }
@@ -890,8 +902,16 @@ function disegna() {
   // cubo: al centro se libero, verso chi lo possiede
   const cuboVal = esame && esame.cuboVal ? esame.cuboVal : g.cubo, cuboProp = esame && esame.prop !== undefined ? esame.prop : g.proprietario;
   const cuboY = cuboProp === -1 ? CY : cuboProp === 0 ? BOT - 26 : TOP + 26;
-  o.push(`<rect x="16" y="${cuboY - 24}" width="48" height="48" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
-    `<text x="40" y="${cuboY + 8}" text-anchor="middle" font-size="22" font-weight="800" fill="#2a2724" font-family="system-ui">${cuboVal === 1 ? 64 : cuboVal}</text>`);
+  const offerta = cuboOfferto();
+  if (offerta) {
+    // raddoppio offerto: il cubo, con il nuovo valore, passa sul lato di chi deve rispondere; toccandolo si accetta
+    o.push(`<rect x="${offerta.x - 38}" y="${CY - 38}" width="76" height="76" rx="12" fill="#fffaf0" stroke="${COL.oro}" stroke-width="6"/>` +
+      `<text x="${offerta.x}" y="${CY + 13}" text-anchor="middle" font-size="38" font-weight="800" fill="#2a2724" font-family="system-ui">${g.cubo * 2}</text>` +
+      `<text x="${offerta.x}" y="${CY + 64}" text-anchor="middle" font-size="17" font-weight="700" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke" font-family="system-ui">tocca per accettare</text>`);
+  } else {
+    o.push(`<rect x="16" y="${cuboY - 24}" width="48" height="48" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+      `<text x="40" y="${cuboY + 8}" text-anchor="middle" font-size="22" font-weight="800" fill="#2a2724" font-family="system-ui">${cuboVal === 1 ? 64 : cuboVal}</text>`);
+  }
   if (S.match.lunghezza && S.match.crawford) o.push(`<text x="40" y="${CY + 44}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7" font-family="system-ui">Crawford</text>`);
   // zone toccabili (sopra a tutto)
   for (let q = 1; q <= 24; q++) {
@@ -930,6 +950,7 @@ function disegnaAzioni() {
   else if (g.fase === 'risposta' && g.turno === 1) { btn('Passa', 'passa', 'ghost'); btn('Accetta', 'accetta', 'primary'); }
   else if (g.fase === 'revisione') btn('▶ Gioca il bot', 'via', 'primary');
   else if (g.turno === 0 && g.fase === 'preTiro' && puoRaddoppiare(0)) { btn(`Raddoppia a ${g.cubo * 2}`, 'raddoppia', 'ghost', T.occupato); btn('Tira i dadi', 'tira', 'primary', T.occupato); }
+  else if (g.turno === 0 && g.fase === 'preTiro') btn('Tira i dadi', 'tira', 'primary', T.occupato);
   else if (g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza) {
     btn('Annulla', 'annulla', 'ghost', !T.passi.length || T.occupato);
     btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || T.occupato);
@@ -1145,6 +1166,7 @@ tavola.addEventListener('pointerup', e => {
   if (!T.premuto) return;
   T.premuto = null;
   const g = S.g;
+  if (g && !T.occupato && sulCuboOfferto(p.x, p.y)) { if (REG) Registra.comandi.accettaR(); else rispondi(true); return; }
   if (g && !T.occupato && !T.esame && !REG) {
     if (g.fase === 'revisione') { via(); return; }
     if (g.turno === 0 && g.fase === 'preTiro') { tira(); return; }
@@ -1197,7 +1219,7 @@ function riprendi() {
   switch (g.fase) {
     case 'muovi': preparaMossa(); break;
     case 'preTiro': iniziaTurno(); break;
-    case 'risposta': preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: accetti o passi?`); disegna(); break;
+    case 'risposta': preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`); disegna(); break;
     case 'revisione': messaggio('Guarda il giudizio del tutor, poi tocca la tavola per far giocare il bot.'); disegna(); break;
     default: disegna(); messaggio('Partita finita.');
   }
