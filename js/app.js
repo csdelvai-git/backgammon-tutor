@@ -222,9 +222,11 @@ async function mossaBot() {
   messaggio(`Il bot ha tirato ${dt(dadi)}…`);
   disegna();
   let scelta = legali.mosse.length === 1 ? legali.mosse[0] : null;
+  const xgid = R.xgid(g.b, 1, { ...contesto(), dadi });
+  let lista = null;
   if (!scelta) {
     try {
-      const lista = await Motore.mosse(g.b, 1, dadi, contesto(), liv.ply);
+      lista = await Motore.mosse(g.b, 1, dadi, contesto(), liv.ply);
       let migliore = null, val = -Infinity;
       for (const m of lista) {
         if (!m.chiave) continue;
@@ -251,7 +253,14 @@ async function mossaBot() {
   }
   if (S.g !== g) return;
   const notazione = R.notazione(scelta.passi);
-  g.storia.push({ giocatore: 1, tipo: 'mossa', dadi, notazione, bPrima, passi: scelta.passi, scelte: legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario });
+  const voce = { giocatore: 1, tipo: 'mossa', dadi, notazione, bPrima, passi: scelta.passi, scelte: legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario, xgid };
+  // la classifica del motore resta con la mossa: nel riesame si vedono le alternative del bot
+  const iMia = lista ? lista.findIndex(m => m.chiave === scelta.chiave) : -1;
+  if (iMia >= 0) {
+    const righe = righeClassifica(lista, iMia);
+    Object.assign(voce, { righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, errore: Math.max(0, lista[0].eq - lista[iMia].eq), migliore: lista[0].mossa, ply: liv.ply });
+  }
+  g.storia.push(voce);
   g.b = scelta.b; T.mostra = null; T.occupato = false;
   g.ultima = { giocatore: 1, passi: scelta.passi, dadi, bPrima };
   info(`Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato).`);
@@ -508,7 +517,7 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
     const salto = i > 0 && r.pos !== rev.righe[i - 1].pos + 1 ? '<tr class="salto"><td colspan="5">⋮</td></tr>' : '';
     const cls = [r.mia ? 'mia' : '', i === sel ? 'scelta' : '', attiva ? 'tocca' : ''].filter(Boolean).join(' ');
     return salto + `<tr${cls ? ` class="${cls}"` : ''}${attiva ? ` data-i="${i}"` : ''}><td class="num">${r.pos}.</td>` +
-      `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : 'tu'}</span>` : ''}</td>` +
+      `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : rev.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
       `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`}</td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${r.prob ? perc(r.prob.vince) : ''}</td></tr>`;
   }).join('');
   let html = (attiva ? `<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.${rev.ply === 3 ? ' <span class="muted">· analisi a 3-ply</span>' : ''}</p>` : '') +
@@ -591,7 +600,7 @@ function pannelloApprofondisci(v) {
   if (v.rollout) {
     const best = v.rollout.righe[0].eq;
     html += `<h4 class="titolo-appro">Rollout · ${v.rollout.prove} partite troncate a ${v.rollout.tronca} mosse</h4><table class="lista-mosse"><thead><tr><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>` +
-      v.rollout.righe.map((r, i) => `<tr${r.mia ? ' class="mia"' : ''}><td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : 'tu'}</span>` : ''}</td>` +
+      v.rollout.righe.map((r, i) => `<tr${r.mia ? ' class="mia"' : ''}><td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : v.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
         `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`} <span class="muted">±${r.sd.toFixed(3).replace('.', ',')}</span></td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${perc(r.prob.vince)}</td></tr>`).join('') + '</tbody></table>';
   }
   if (v.rolloutCubo) {
@@ -1376,7 +1385,9 @@ su('fineCorpo', 'click', e => {
   const li = e.target.closest('li[data-k]');
   if (!li) return;
   $('dlgFine').close('esame');
-  apriEsame(T.rivedibili, +li.dataset.k);
+  const tutte = righeStoria().filter(r => r.rivedibile).map(r => r.i);
+  const i = T.rivedibili[+li.dataset.k];
+  apriEsame(tutte.includes(i) ? tutte : T.rivedibili, tutte.includes(i) ? tutte.indexOf(i) : +li.dataset.k);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 su('tutor', 'click', e => {
