@@ -82,6 +82,7 @@ function info(t) { $('info').textContent = t; }
 
 // ---------- flusso della partita ----------
 function nuovaPartita() {
+  if (T.approfondimento) Motore.annulla();
   if (REG) { Registra.nuova(); return; }
   if (S.match.finito) S.match = matchNuovo(S.imp.lunghezza);
   let a, c;
@@ -162,7 +163,7 @@ async function iniziaTurno() {
 function tira() {
   const g = S.g;
   if (!g || g.fase !== 'preTiro' || REG) return;
-  if (g.turno === 0 && T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario }, T.analisiCubo, false);
+  if (g.turno === 0 && T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 0, contesto()) }, T.analisiCubo, false);
   T.analisiCubo = null;
   g.dadi = [dado(), dado()];
   g.fase = 'muovi';
@@ -296,7 +297,7 @@ async function raddoppia() {
   if (!puoRaddoppiare(0) || T.occupato) return;
   T.occupato = true;
   const nuovo = g.cubo * 2;
-  if (T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario }, T.analisiCubo, true);
+  if (T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 0, contesto()) }, T.analisiCubo, true);
   T.analisiCubo = null;
   g.storia.push({ giocatore: 0, tipo: 'raddoppio', cubo: nuovo });
   messaggio(`Raddoppi a ${nuovo}: il bot ci pensa…`);
@@ -339,7 +340,7 @@ function preparaRisposta(c) {
 function rispondi(accetta) {
   const g = S.g;
   if (!g || g.fase !== 'risposta') return;
-  const voce = { giocatore: 0, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario };
+  const voce = { giocatore: 0, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 1, contesto()) };
   g.storia.push(voce);
   if (T.analisiRisposta) valutaRisposta(voce, T.analisiRisposta, accetta);
   T.analisiRisposta = null;
@@ -510,7 +511,7 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
       `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : 'tu'}</span>` : ''}</td>` +
       `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`}</td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${r.prob ? perc(r.prob.vince) : ''}</td></tr>`;
   }).join('');
-  let html = (attiva ? '<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.</p>' : '') +
+  let html = (attiva ? `<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.${rev.ply === 3 ? ' <span class="muted">· analisi a 3-ply</span>' : ''}</p>` : '') +
     '<table class="lista-mosse"><thead><tr><th>#</th><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>' + righe + '</tbody></table>';
   // spiegazione: la migliore contro la mossa scelta (o la tua, se è scelta la migliore)
   const confronto = sel > 0 ? sel : rev.iMia > 0 ? rev.iMia : -1;
@@ -551,7 +552,137 @@ function disegnaEsame() {
   }
   box.innerHTML = `<div class="esame-testa"><b>${REG ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Bot' : 'Tu'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
     `<span class="spazio"></span><button class="ghost" data-esame="-1"${pos ? '' : ' disabled'}>◀</button><button class="ghost" data-esame="1"${pos < lista.length - 1 ? '' : ' disabled'}>▶</button></div>` +
-    `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}</div>`;
+    `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}${pannelloApprofondisci(v)}</div>`;
+}
+
+// ---------- analisi più profonda a partita finita: 3-ply e rollout ----------
+const ROLLOUT = { prove: 144, tronca: 10 }; // ~20-30 s per posizione su un computer, di più sul telefono
+// contesto (cubo, punteggio, regole) dall'XGID salvato con la decisione; p è il giocatore di turno nell'XGID
+function ctxDaXgid(xgid, p) {
+  const f = xgid.replace(/^XGID=/, '').split(':');
+  const own = +f[2], regole = +f[7], lunghezza = +f[8];
+  const punteggio = [0, 0];
+  punteggio[p] = +f[5]; punteggio[1 - p] = +f[6];
+  return { cubo: 2 ** +f[1], proprietario: own === 0 ? -1 : own === 1 ? p : 1 - p, punteggio, lunghezza, crawford: lunghezza > 0 && regole === 1, jacoby: lunghezza === 0 && (regole & 1) === 1 };
+}
+// chi decide nel cubo (chi può raddoppiare): per la risposta è l'avversario di chi risponde
+const decisoreCubo = v => (v.tipo === 'risposta' ? 1 - v.giocatore : v.giocatore);
+function xgidCubo(v) {
+  if (v.xgidCubo) return v.xgidCubo;
+  const m = S.match;
+  return R.xgid(v.bPrima, decisoreCubo(v), { cubo: v.cuboVal || 1, proprietario: v.prop ?? -1, punteggio: [0, 0], lunghezza: m.lunghezza, crawford: false, jacoby: REG ? !!S.jacoby : true });
+}
+const approfondibile = v => S.g && S.g.fase === 'fine' && v && v.bPrima &&
+  (v.tipo === 'mossa' ? !!(v.righe && v.xgid) : !!v.c);
+function pannelloApprofondisci(v) {
+  if (!approfondibile(v)) return '';
+  const a = T.approfondimento, qui = a && a.indice === T.esame.indice;
+  let html = '<div class="approfondisci">';
+  if (qui) {
+    const sec = Math.round((Date.now() - a.inizio) / 1000);
+    html += `<p class="stato-appro">⏳ ${a.tipo === '3ply' ? 'Analisi a 3-ply in corso' : `Rollout in corso: ${a.fatti + 1} di ${a.totale}`} · <span id="secAppro">${sec}</span> s ` +
+      '<button type="button" class="link" data-annulla-appro="1">annulla</button></p>';
+  } else {
+    html += `<div class="riga-appro"><button type="button" class="ghost" data-appro="3ply"${a || v.ply === 3 ? ' disabled' : ''}>${v.ply === 3 ? 'Già a 3-ply' : 'Analizza a 3-ply'}</button>` +
+      `<button type="button" class="ghost" data-appro="rollout"${a ? ' disabled' : ''}>${v.rollout || v.rolloutCubo ? 'Rifai il rollout' : 'Rollout'}</button></div>` +
+      `<p class="nota" style="margin:6px 0 0">${a ? "C'è già un'analisi in corso su un'altra decisione." : `Rollout: ${ROLLOUT.prove} partite troncate a ${ROLLOUT.tronca} mosse${v.tipo === 'mossa' ? ', per le prime mosse e quella giocata' : ', senza raddoppio e con raddoppio accettato'}; può richiedere qualche minuto.`}</p>`;
+  }
+  if (T.erroreAppro && !a) html += `<p class="nota" style="color:var(--bad)">${esc(T.erroreAppro)}</p>`;
+  if (v.rollout) {
+    const best = v.rollout.righe[0].eq;
+    html += `<h4 class="titolo-appro">Rollout · ${v.rollout.prove} partite troncate a ${v.rollout.tronca} mosse</h4><table class="lista-mosse"><thead><tr><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>` +
+      v.rollout.righe.map((r, i) => `<tr${r.mia ? ' class="mia"' : ''}><td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : 'tu'}</span>` : ''}</td>` +
+        `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`} <span class="muted">±${r.sd.toFixed(3).replace('.', ',')}</span></td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${perc(r.prob.vince)}</td></tr>`).join('') + '</tbody></table>';
+  }
+  if (v.rolloutCubo) {
+    const c = v.rolloutCubo.c;
+    const risposta = v.tipo === 'risposta';
+    html += `<h4 class="titolo-appro">Rollout · ${v.rolloutCubo.prove} partite troncate a ${v.rolloutCubo.tronca} mosse</h4>` +
+      `<p class="grande">${esc(risposta ? (c.accettare ? 'Accetta' : 'Passa') : GnubgParse.descriviCubo(c))}</p><table class="lista-mosse">` +
+      [['Non raddoppiare', c.nd, c.sdNd], ['Raddoppia, accetta', c.dt, c.sdDt], ['Raddoppia, passa', c.dp, null]]
+        .map(([n, x, sd]) => `<tr><td>${n}</td><td class="num">${num(x)}${sd !== null ? ` <span class="muted">±${sd.toFixed(3).replace('.', ',')}</span>` : ''}</td></tr>`).join('') + '</table>';
+  }
+  return html + '</div>';
+}
+function righeClassifica(lista, iMia) {
+  const indici = lista.slice(0, 5).map((m, i) => i);
+  if (iMia >= 5) indici.push(iMia);
+  return indici.map(i => ({ pos: i + 1, mossa: lista[i].mossa, eq: lista[i].eq, prob: lista[i].prob, mia: i === iMia }));
+}
+async function mossaA3ply(v) {
+  const p = v.giocatore;
+  const lista = await Motore.mosseXgid(v.xgid, v.bPrima, p, 3);
+  const bMia = v.passi ? applicaPassi(v.bPrima, p, v.passi) : R.applicaNotazione(v.bPrima, p, v.righe[v.iMia].mossa);
+  const chiave = R.chiave(bMia, p);
+  const iMia = lista.findIndex(m => m.chiave === chiave);
+  if (iMia < 0) throw new Error('Mossa giocata non trovata nella nuova analisi.');
+  const righe = righeClassifica(lista, iMia);
+  Object.assign(v, { righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, errore: Math.max(0, lista[0].eq - lista[iMia].eq), migliore: lista[0].mossa, prob: lista[iMia].prob, ply: 3 });
+  const sp = v.errore >= 0.005 ? perche(v.bPrima, righe[0], righe[v.iMia], p) : null;
+  v.perche = sp ? sp.motivi : undefined;
+}
+async function mossaRollout(v) {
+  const p = v.giocatore, ctx = ctxDaXgid(v.xgid, p);
+  const candidati = v.righe.slice(0, 3);
+  if (!candidati.some(r => r.mia)) candidati.push(v.righe[v.iMia]);
+  T.approfondimento.totale = candidati.length;
+  disegnaTutor();
+  const ris = [];
+  for (const r of candidati) {
+    const bDopo = R.applicaNotazione(v.bPrima, p, r.mossa);
+    // dopo la mossa tocca all'avversario: la sua equity cambiata di segno è quella della mossa
+    const ro = await Motore.rollout(R.xgid(bDopo, 1 - p, ctx), ROLLOUT.prove, ROLLOUT.tronca);
+    ris.push({ mossa: r.mossa, mia: r.mia, eq: -ro.eqCubo, sd: ro.sdEqCubo, prob: { vince: 1 - ro.vince, vinceGammon: ro.perdeGammon, perdeGammon: ro.vinceGammon } });
+    T.approfondimento.fatti++;
+    disegnaTutor();
+  }
+  ris.sort((a, b) => b.eq - a.eq);
+  v.rollout = { prove: ROLLOUT.prove, tronca: ROLLOUT.tronca, righe: ris };
+}
+function aggiornaCubo(v, c) {
+  if (v.tipo === 'risposta') Object.assign(v, { errore: v.decisione === 'accetta' === c.accettare ? 0 : Math.abs(c.dt - c.dp), corretta: c.accettare ? 'Accetta' : 'Passa', c });
+  else {
+    const conR = Math.min(c.dt, c.dp);
+    Object.assign(v, { errore: v.decisione === 'raddoppio' ? Math.max(0, c.nd - conR) : Math.max(0, conR - c.nd), corretta: GnubgParse.descriviCubo(c), c });
+  }
+}
+async function cuboA3ply(v) { aggiornaCubo(v, await Motore.cuboXgid(xgidCubo(v), 3)); v.ply = 3; }
+async function cuboRollout(v) {
+  const p = decisoreCubo(v), xg = xgidCubo(v), ctx = ctxDaXgid(xg, p);
+  T.approfondimento.totale = 2;
+  disegnaTutor();
+  const nd = await Motore.rollout(xg, ROLLOUT.prove, ROLLOUT.tronca);
+  T.approfondimento.fatti++; disegnaTutor();
+  // raddoppio accettato: cubo doppio in mano all'avversario; l'equity va riportata alla scala del cubo attuale (×2)
+  const dt = await Motore.rollout(R.xgid(v.bPrima, p, { ...ctx, cubo: ctx.cubo * 2, proprietario: 1 - p }), ROLLOUT.prove, ROLLOUT.tronca);
+  const c = { nd: nd.eqCubo, dt: 2 * dt.eqCubo, dp: v.c ? v.c.dp : 1, sdNd: nd.sdEqCubo, sdDt: 2 * dt.sdEqCubo,
+    prob: { vince: nd.vince, vinceGammon: nd.vinceGammon, perde: 1 - nd.vince, perdeGammon: nd.perdeGammon } };
+  c.raddoppiare = Math.min(c.dt, c.dp) > c.nd;
+  c.accettare = c.dt <= c.dp;
+  c.troppoForte = !c.raddoppiare && c.nd > c.dp && c.dt > c.dp;
+  c.facoltativo = false;
+  v.rolloutCubo = { prove: ROLLOUT.prove, tronca: ROLLOUT.tronca, c };
+}
+async function approfondisci(tipo) {
+  const v = voceEsame(), g = S.g;
+  if (!approfondibile(v) || T.approfondimento) return;
+  T.erroreAppro = null;
+  T.approfondimento = { tipo, fatti: 0, totale: 1, indice: T.esame.indice, inizio: Date.now() };
+  const orologio = setInterval(() => { const el = $('secAppro'); if (el) el.textContent = Math.round((Date.now() - T.approfondimento.inizio) / 1000); }, 1000);
+  disegnaTutor();
+  try {
+    if (v.tipo === 'mossa') await (tipo === '3ply' ? mossaA3ply(v) : mossaRollout(v));
+    else await (tipo === '3ply' ? cuboA3ply(v) : cuboRollout(v));
+    salva();
+    if (REG) Registra.riarchivia();
+  } catch (e) {
+    if (e.message !== 'annullato') T.erroreAppro = 'Analisi non riuscita: ' + e.message;
+  } finally {
+    clearInterval(orologio);
+    T.approfondimento = null;
+    T.cachePerche.clear();
+  }
+  if (S.g === g) { disegna(); disegnaTutor(); }
 }
 function apriEsame(lista, pos) {
   pos = Math.max(0, Math.min(lista.length - 1, pos));
@@ -1249,6 +1380,9 @@ su('fineCorpo', 'click', e => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 su('tutor', 'click', e => {
+  const ap = e.target.closest('button[data-appro]');
+  if (ap) { approfondisci(ap.dataset.appro); return; }
+  if (e.target.closest('[data-annulla-appro]')) { Motore.annulla(); return; }
   const nav = e.target.closest('button[data-esame]');
   if (nav && T.esame) { apriEsame(T.esame.lista, T.esame.pos + +nav.dataset.esame); return; }
   const tr = e.target.closest('tr[data-i]');

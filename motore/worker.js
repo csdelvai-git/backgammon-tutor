@@ -1,11 +1,11 @@
 // Web Worker: carica GNU Backgammon (WebAssembly) e risponde alle richieste di analisi.
-// Messaggi in ingresso: { id, tipo: 'mosse' | 'cubo', xgid, ply }
+// Messaggi in ingresso: { id, tipo: 'mosse' | 'cubo', xgid, ply } oppure { id, tipo: 'rollout', xgid, prove, tronca }
 // Risposta: { id, ok, risultato | errore, ms }
 /* global Module, GnubgParse */
 let righeGnubg = [];
 let pronto = false;
 const coda = [];
-let plyMosse = -1, plyCubo = -1;
+let plyMosse = -1, plyCubo = -1, impRollout = '';
 
 function comando(c) {
   righeGnubg = [];
@@ -18,8 +18,31 @@ function comando(c) {
   return righeGnubg.filter(l => !l.startsWith('board:')).join('\n');
 }
 
+// Rollout della posizione (chi è di turno deve ancora tirare): probabilità, equity e deviazioni standard.
+function rollout(msg) {
+  const imp = `${msg.prove}/${msg.tronca}`;
+  if (imp !== impRollout) {
+    comando(`set rollout trials ${msg.prove}`);
+    comando(`set rollout truncation enable ${msg.tronca ? 'on' : 'off'}`);
+    if (msg.tronca) comando(`set rollout truncation plies ${msg.tronca}`);
+    impRollout = imp;
+  }
+  const imposta = comando('set xgid ' + msg.xgid);
+  if (/Not a valid XGID/i.test(imposta)) throw new Error('XGID non valido: ' + msg.xgid);
+  const testo = comando('rollout');
+  const m = testo.match(/RISULTATO_ROLLOUT ([^\n]+)/);
+  if (!m) throw new Error('Rollout non riuscito');
+  const v = m[1].trim().split(/\s+/).map(Number);
+  return { vince: v[0], vinceGammon: v[1], vinceBg: v[2], perdeGammon: v[3], perdeBg: v[4], eq: v[5], eqCubo: v[6], sdEqCubo: v[13], sdVince: v[7], prove: v[14] };
+}
+
 function esegui(msg) {
   const t0 = performance.now();
+  if (msg.tipo === 'rollout') {
+    try { postMessage({ id: msg.id, ok: true, risultato: rollout(msg), ms: performance.now() - t0 }); }
+    catch (e) { postMessage({ id: msg.id, ok: false, errore: String(e && e.message || e), ms: performance.now() - t0 }); }
+    return;
+  }
   try {
     if (msg.tipo === 'mosse' && msg.ply !== plyMosse) { comando(`set evaluation chequerplay evaluation plies ${msg.ply}`); plyMosse = msg.ply; }
     if (msg.tipo === 'cubo' && msg.ply !== plyCubo) { comando(`set evaluation cubedecision evaluation plies ${msg.ply}`); plyCubo = msg.ply; }

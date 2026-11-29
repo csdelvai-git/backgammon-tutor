@@ -146,3 +146,10 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
 .riga-storia .segno{font-weight:800;font-size:13px}
 .segno.dubbia{color:var(--warn)} .segno.errore{color:var(--bad)} .segno.grave{color:var(--worst)}
 .lista-storia .vuoto{padding:6px;font-size:13px}
+
+/* analisi più profonda a partita finita */
+.approfondisci{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}
+.riga-appro{display:flex;gap:8px}
+.riga-appro button{flex:1;min-height:40px;font-size:14px}
+.stato-appro{margin:0;font-weight:600}
+.titolo-appro{margin:14px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}

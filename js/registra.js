@@ -117,6 +117,7 @@ const Registra = (() => {
     }
   }
   function nuova() {
+    if (T.approfondimento) Motore.annulla();
     const g = S.g;
     if (g && !['setup', 'fine'].includes(g.fase) && g.storia.length && !confirm('Abbandonare la registrazione in corso?')) return;
     S.g = nuovaG();
@@ -193,7 +194,7 @@ const Registra = (() => {
   // ---------- cubo ----------
   function voceCubo(voce, promessa, haRaddoppiato) {
     const g = S.g;
-    Object.assign(voce, { bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario });
+    Object.assign(voce, { bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, voce.giocatore, contesto()) });
     g.storia.push(voce);
     traccia(promessa.then(c => {
       if (!c) { voce.irrilevante = true; return; }
@@ -207,7 +208,7 @@ const Registra = (() => {
   }
   function voceRisposta(voce, promessa, accetta) {
     const g = S.g;
-    Object.assign(voce, { bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario });
+    Object.assign(voce, { bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 1 - voce.giocatore, contesto()) });
     g.storia.push(voce);
     traccia(promessa.then(c => {
       if (!c) { voce.irrilevante = true; return; }
@@ -551,5 +552,5 @@ const Registra = (() => {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', collega); else collega();
 
-  return { avvio, nome, istantanea, traccia, inizioTurno, fine, mostraFine, clicRiepilogo, azioni, info: infoTavola, comandi, nuova, recuperaCaricamenti, apri: apriDallArchivio };
+  return { avvio, nome, istantanea, traccia, inizioTurno, fine, mostraFine, clicRiepilogo, azioni, info: infoTavola, comandi, nuova, recuperaCaricamenti, apri: apriDallArchivio, riarchivia: () => { if (S.g && S.g.fase === 'fine') archivia(S.g); } };
 })();

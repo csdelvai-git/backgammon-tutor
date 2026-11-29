@@ -11,6 +11,14 @@ Per questo anche Backgammon Tutor, che lo incorpora, è distribuito con la stess
 `gnubg.data` contiene le reti neurali (`gnubg.wd`), il database di uscita a un lato (`gnubg_os0.bd`)
 e le tabelle di equity del match.
 
+## Modifica rispetto a gnubg-web
+
+Una sola, in `gnubg/gnubg.c` (comando `rollout`, solo nella versione web): a rollout finito il motore
+scrive una riga `RISULTATO_ROLLOUT` con le 7 uscite (probabilità ed equity), le 7 deviazioni standard e
+il numero di prove, perché senza barra di avanzamento i risultati non verrebbero stampati.
+La modifica è nel file `rollout-web.patch`: va applicata ai sorgenti di gnubg-web prima di compilare
+(`patch -p1 < rollout-web.patch` dalla cartella di gnubg-web).
+
 ## Come ricompilarlo
 
 Serve [Emscripten](https://emscripten.org/) 6.0.8 (con `emsdk install 6.0.8 && emsdk activate 6.0.8`).

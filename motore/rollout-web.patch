@@ -1,0 +1,28 @@
+--- a/gnubg/gnubg.c
++++ b/gnubg/gnubg.c
+@@ -2594,8 +2594,25 @@
+     SetCubeInfo(&ci, ms.nCube, ms.fCubeOwner, ms.fMove, ms.nMatchTo, ms.anScore, ms.fCrawford, ms.fJacoby, nBeavers,
+                 ms.bgv);
+     RolloutProgressStart(&ci, 1, NULL, &rcRollout, asz, FALSE, &p);
++#ifdef WEB
++    {
++        /* Backgammon Tutor: senza barra di avanzamento i risultati non vengono stampati;
++         * li scriviamo in una riga leggibile dal JavaScript (uscite e deviazioni standard). */
++        int i, r = GeneralEvaluationR(arOutput, arStdDev, arsStatistics, (ConstTanBoard) anBoard, &ci, &rcRollout, RolloutProgress, p);
++        RolloutProgressEnd(&p, FALSE);
++        if (r >= 0) {
++            outputf("RISULTATO_ROLLOUT");
++            for (i = 0; i < NUM_ROLLOUT_OUTPUTS; i++)
++                outputf(" %.6f", arOutput[i]);
++            for (i = 0; i < NUM_ROLLOUT_OUTPUTS; i++)
++                outputf(" %.6f", arStdDev[i]);
++            outputf(" %d\n", rcRollout.nTrials);
++        }
++    }
++#else
+     GeneralEvaluationR(arOutput, arStdDev, arsStatistics, (ConstTanBoard) anBoard, &ci, &rcRollout, RolloutProgress, p);
+     RolloutProgressEnd(&p, FALSE);
++#endif
+ 
+ }
+ 
