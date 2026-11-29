@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4d3a">
+<title>Backgammon Tutor</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{
+  --bg:#f4efe6; --card:#fffdf8; --ink:#22201c; --muted:#6f685d; --line:#e3dacb;
+  --felt:#1f4d3a; --felt2:#2d6a51; --on-felt:#fdf8ee;
+  --gold:#c89b3c; --ok:#2d7a4f; --warn:#b7791f; --bad:#c0502f; --worst:#a32626; --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#141714; --card:#1d211d; --ink:#ece6da; --muted:#a39b8c; --line:#2f352f;
+    --felt:#1a3d2f; --felt2:#25543f; --on-felt:#f3ecdf;
+    --gold:#d8b25a; --ok:#5fbf86; --warn:#e0a84a; --bad:#e2775a; --worst:#f06a6a;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-tap-highlight-color:transparent;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--felt);color:var(--on-felt);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;
+  display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650}
+header .sub{font-size:12px;opacity:.8}
+header .spazio{flex:1}
+header button{background:transparent;color:var(--on-felt);font-size:22px;padding:4px 8px;border:0;cursor:pointer}
+header button.testata{font-size:14px;font-weight:600;border:1px solid color-mix(in srgb,var(--on-felt) 45%,transparent);border-radius:10px;padding:6px 12px;min-height:38px;white-space:nowrap}
+/* scelte a pulsanti */
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:1 1 0;min-width:44px;min-height:44px;padding:8px 6px;background:var(--bg);border:1px solid var(--line)}
+.seg button.on{background:var(--felt);color:var(--on-felt);border-color:var(--felt);font-weight:600}
+.seg.punti button{flex:0 0 auto;min-width:52px}
+main{max-width:980px;margin:0 auto;padding:12px 16px 24px}
+.punteggio{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px;margin:0 2px 8px;flex-wrap:wrap}
+.punteggio b{font-size:18px}
+.tnum{font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+#tavola{width:100%;display:block;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.zona{cursor:pointer}
+.azioni{display:flex;gap:10px;margin:10px 0 6px}
+.azioni button{flex:1}
+button{font:inherit;border:0;border-radius:10px;padding:12px 14px;cursor:pointer;background:var(--line);color:var(--ink);min-height:48px}
+button.primary{background:var(--felt);color:var(--on-felt);font-weight:600}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:default}
+#messaggio{min-height:1.4em;margin:4px 2px 2px;font-weight:550}
+.riga-info{min-height:1.3em;margin:0 2px 10px;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+button.link{background:transparent;border:0;padding:2px 0;min-height:0;color:var(--gold);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#tavola.trascinabile{touch-action:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:12px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 10px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card h2 .spazio{flex:1}
+.card h2 button{min-height:34px;padding:6px 12px;font-size:13px;text-transform:none;letter-spacing:0}
+.voce{padding:8px 0;border-top:1px solid var(--line)}
+.voce:first-child{border-top:0;padding-top:0}
+.giudizio{display:flex;gap:10px;align-items:flex-start}
+.etichetta{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap;border:1px solid currentColor;margin-top:1px}
+.ottima,.buona{color:var(--ok)} .dubbia{color:var(--warn)} .errore{color:var(--bad)} .grave{color:var(--worst)}
+.dettaglio{font-size:14px;min-width:0}
+.dettaglio .mossa{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;white-space:nowrap}
+.lista-mosse{width:100%;border-collapse:collapse;font-size:14px}
+.lista-mosse td{padding:6px 4px;border-top:1px solid var(--line)}
+.lista-mosse tr:first-child td{border-top:0}
+.lista-mosse .mossa{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+.lista-mosse .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lista-mosse th{font-size:11.5px;color:var(--muted);font-weight:600;text-align:left;padding:4px;text-transform:uppercase;letter-spacing:.05em}
+.lista-mosse th.num{text-align:right}
+.lista-mosse .diff{color:var(--bad)}
+@media (max-width:420px){
+  .lista-mosse{font-size:13px}
+  .lista-mosse td{padding:6px 3px}
+  .lista-mosse th{padding:4px 3px;letter-spacing:0}
+  .lista-mosse .mossa{font-size:12.5px}
+  .lista-mosse .tu{padding:1px 5px;margin-left:4px}
+}
+.lista-mosse thead + tbody tr:first-child td{border-top:1px solid var(--line)}
+.lista-mosse tr.mia td{background:color-mix(in srgb,var(--gold) 24%,transparent);font-weight:650}
+.lista-mosse tr.mia td:first-child{border-radius:8px 0 0 8px} .lista-mosse tr.mia td:last-child{border-radius:0 8px 8px 0}
+.lista-mosse tr.salto td{text-align:center;color:var(--muted);padding:0;border-top:0;line-height:1}
+.lista-mosse .tu{font:700 11px system-ui,sans-serif;background:var(--gold);color:#1d1a12;border-radius:99px;padding:1px 7px;margin-left:6px;vertical-align:1px}
+.voce > .lista-mosse{margin-top:8px}
+.lista-mosse tr.tocca{cursor:pointer}
+.lista-mosse tr.tocca:hover td{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.lista-mosse tr.scelta td{box-shadow:inset 0 2px 0 #5cc8ff,inset 0 -2px 0 #5cc8ff}
+.lista-mosse tr.scelta td:first-child{box-shadow:inset 2px 2px 0 #5cc8ff,inset 0 -2px 0 #5cc8ff}
+.lista-mosse tr.scelta td:last-child{box-shadow:inset -2px 2px 0 #5cc8ff,inset 0 -2px 0 #5cc8ff}
+.suggerimento-tocca{margin:8px 0 0;font-size:13px;color:#5cc8ff}
+.perche{margin-top:10px;font-size:14px;background:color-mix(in srgb,var(--felt2) 12%,transparent);border-radius:10px;padding:10px 12px}
+.perche ul{margin:6px 0 4px;padding-left:20px}
+.perche li{margin:3px 0}
+.perche p{margin:6px 0 0;font-size:13.5px}
+.perche .contro{color:var(--muted)}
+.vuoto{color:var(--muted);font-size:14px}
+dialog{border:0;border-radius:var(--radius);padding:0;max-width:min(520px,calc(100vw - 32px));width:100%;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog .corpo{padding:18px 18px 8px}
+dialog h3{margin:0 0 12px;font-size:19px}
+dialog .piede{display:flex;gap:10px;padding:12px 18px 18px}
+dialog .piede button{flex:1}
+label.f{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:44px}
+.check{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:15px}
+.check input{width:22px;height:22px}
+.nota{font-size:12.5px;color:var(--muted);margin-top:16px}
+.nota a{color:inherit}
+.errori-partita{margin:10px 0 0;padding:0;list-style:none;font-size:14px;max-height:40vh;overflow:auto}
+.errori-partita li{padding:8px 0;border-top:1px solid var(--line)}
+.errori-partita li.cliccabile{cursor:pointer;position:relative;padding-right:22px}
+.errori-partita li.cliccabile::after{content:"›";position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:22px;color:var(--muted)}
+.errori-partita li.cliccabile:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.esame-testa{display:flex;gap:8px;align-items:center;margin:-2px 0 10px}
+.esame-testa .spazio{flex:1}
+.esame-testa button{min-height:36px;padding:4px 14px}
+.grande{font-size:22px;font-weight:700;margin:0 0 6px}
+/* revisione sul telefono: tavola e pulsante restano in alto, sotto scorre la classifica */
+@media (max-width:899px){
+  body.in-revisione .colonna-tavola{position:sticky;top:var(--alt-header,62px);z-index:4;background:var(--bg);padding-top:6px;box-shadow:0 8px 12px -8px rgba(0,0,0,.35)}
+  body.in-revisione .colonna-tavola .punteggio{display:none}
+  body.in-revisione #messaggio{font-size:14px;font-weight:500}
+}
+@media (min-width:900px){
+  main{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:0 20px;align-items:start}
+  .colonna-tavola{grid-column:1} .colonna-tutor{grid-column:2;position:sticky;top:70px}
+}
+@media (min-width:1180px){ main{max-width:1120px;grid-template-columns:minmax(0,1fr) 390px} }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Backgammon Tutor</h1>
+    <div class="sub" id="sottotitolo">Carico il motore…</div>
+  </div>
+  <div class="spazio"></div>
+  <button id="btnNuovoMatch" class="testata">Nuovo match</button>
+  <button id="btnImpostazioni" aria-label="Impostazioni">⚙︎</button>
+</header>
+<main>
+  <div class="colonna-tavola">
+    <div class="punteggio">
+      <span id="punteggio" class="tnum"></span>
+      <span id="pip" class="muted tnum"></span>
+    </div>
+    <svg id="tavola" viewBox="0 0 1000 640" role="img" aria-label="Tavola da backgammon"></svg>
+    <div class="azioni" id="azioni"></div>
+    <div id="messaggio" aria-live="polite"></div>
+    <div class="riga-info"><span id="info" class="muted"></span><button id="btnRivedi" class="link" hidden>↺ Rivedi la mossa del bot</button></div>
+  </div>
+  <div class="colonna-tutor">
+    <section class="card" id="cardTutor">
+      <h2>Tutor <span class="spazio"></span><button class="ghost" id="btnSuggerimento">💡 Suggerimento</button></h2>
+      <div id="tutor"><p class="vuoto">Qui vedrai il giudizio sulle tue mosse e sulle decisioni del cubo.</p></div>
+    </section>
+    <section class="card" id="cardSuggerimento" hidden>
+      <h2 id="titoloSuggerimento">Suggerimento</h2>
+      <div id="suggerimento"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="dlgImpostazioni">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Impostazioni</h3>
+      <label class="f" for="impLivello">Livello dell'avversario</label>
+      <select id="impLivello"></select>
+      <p class="nota" style="margin-top:6px">Rating stile FIBS (l'Elo del backgammon: 1500 = giocatore medio), stimato misurando gli errori di ogni livello contro gnubg a 3-ply.</p>
+      <label class="check"><input type="checkbox" id="impTutor"> Il tutor valuta le mie mosse e i miei cubi</label>
+      <label class="check"><input type="checkbox" id="impPausa"> Dopo la mia mossa aspetta il mio «via» prima che giochi il bot</label>
+      <p class="nota">Il livello si può cambiare anche a match in corso; money o match si scelgono con «Nuovo match». Il motore è
+        <a href="https://www.gnu.org/software/gnubg/" target="_blank" rel="noopener">GNU Backgammon</a>
+        compilato per il browser (<a href="https://github.com/hwatheod/gnubg-web" target="_blank" rel="noopener">gnubg-web</a>),
+        software libero con licenza GPL v3: vedi <a href="motore/LEGGIMI.md" target="_blank">motore/LEGGIMI.md</a>.</p>
+    </div>
+    <div class="piede">
+      <button value="ok" class="primary">Fatto</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgNuovo">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Nuovo match</h3>
+      <div class="seg" id="nuovoTipo">
+        <button type="button" data-t="money">Money</button>
+        <button type="button" data-t="match">Match a punti</button>
+      </div>
+      <div id="nuovoPerMatch">
+        <label class="f">Lunghezza del match</label>
+        <div class="seg punti" id="nuovoPunti"></div>
+        <p class="nota" style="margin-top:8px">Vince chi arriva per primo ai punti stabiliti. Regola Crawford: nella partita dopo che uno arriva a un punto dal traguardo non si raddoppia. Il cubo si decide in base al punteggio (tabella di equity Kazaross-XG2), quindi bot e tutor cambiano strategia rispetto al money.</p>
+      </div>
+      <div id="nuovoPerMoney">
+        <p class="nota" style="margin-top:12px">Partite indipendenti, punti senza limite. Regola Jacoby: gammon e backgammon contano solo se il cubo è stato girato.</p>
+      </div>
+      <label class="f" for="nuovoLivello">Avversario</label>
+      <select id="nuovoLivello"></select>
+    </div>
+    <div class="piede">
+      <button value="annulla" class="ghost">Annulla</button>
+      <button value="inizia" class="primary">Inizia</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlgFine">
+  <form method="dialog">
+    <div class="corpo" id="fineCorpo"></div>
+    <div class="piede">
+      <button value="chiudi" class="ghost">Chiudi</button>
+      <button value="avanti" class="primary" id="btnAvanti">Prossima partita</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/regole.js"></script>
+<script src="js/gnubg-parse.js"></script>
+<script src="js/spiega.js"></script>
+<script src="js/motore.js"></script>
+<script src="js/app.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

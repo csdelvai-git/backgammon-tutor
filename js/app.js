@@ -1,0 +1,1157 @@
+/* global Regole, Motore, GnubgParse, Spiega */
+'use strict';
+// Backgammon contro gnubg, con tutor. Giocatore 0 = tu (pedine chiare, in basso), 1 = bot.
+
+const R = Regole;
+// Livelli dell'avversario. rumore = disturbo casuale sull'equity delle mosse (e del cubo):
+// più è alto, più spesso il bot sceglie una mossa peggiore. Il rating è stimato con
+// gioca/test/taratura-livelli.js (errori misurati contro gnubg 3-ply, formula di rating di gnubg).
+// Taratura del 2026-11-29 (275 posizioni, riferimento 3-ply): errore medio per mossa
+// Extreme 0,6 · Top 5,2 · Good 14,8 · Medium 30,7 · Poor 47,5 mEMG.
+const LIVELLI = {
+  extreme: { nome: 'Extreme', ply: 2, rumore: 0, rating: 2040 },
+  top: { nome: 'Top', ply: 0, rumore: 0, rating: 1990 },
+  good: { nome: 'Good', ply: 0, rumore: 0.05, rating: 1860 },
+  medium: { nome: 'Medium', ply: 0, rumore: 0.1, rating: 1660 },
+  poor: { nome: 'Poor', ply: 0, rumore: 0.15, rating: 1450 },
+};
+const PLY_TUTOR = 2;
+const conPausa = () => S.imp.tutor && S.imp.pausa !== false; // aspetta il tuo "via" prima della mossa del bot
+const SALVA = 'bg-gioca-v1';
+const PAUSA_BOT = 450;
+// ?veloce nell'indirizzo toglie le pause (serve per i test automatici)
+const RITMO = new URLSearchParams(location.search).has('veloce') ? 0 : 1;
+
+// ---------- stato ----------
+const matchNuovo = lunghezza => ({ lunghezza, punteggio: [0, 0], crawford: false, crawfordFatta: false, finito: false });
+function statoNuovo() {
+  const imp = { livello: 'top', tutor: true, lunghezza: 0 };
+  return { imp, match: matchNuovo(0), sessione: [0, 0], partite: 0, g: null };
+}
+function carica() { try { const s = JSON.parse(localStorage.getItem(SALVA)); return s && s.imp ? s : null; } catch (e) { return null; } }
+function salva() { try { localStorage.setItem(SALVA, JSON.stringify(S)); } catch (e) { /* memoria non disponibile */ } }
+
+let S = carica() || statoNuovo();
+// livelli con i nomi di prima (versioni precedenti dell'app)
+const VECCHI_LIVELLI = { campione: 'extreme', esperto: 'top', avanzato: 'good', intermedio: 'medium', principiante: 'poor' };
+if (!LIVELLI[S.imp.livello]) S.imp.livello = VECCHI_LIVELLI[S.imp.livello] || 'top';
+S.stat = S.stat || { mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 };
+// stato temporaneo (non salvato)
+const T = { ordine: [], legali: null, passi: [], gruppi: [], sel: null, analisi: null, analisiCubo: null, analisiRisposta: null, mostra: null, occupato: false, feedback: [], motorePronto: false, drag: null, ultimaVis: null, anteprima: null, cachePerche: new Map() };
+
+const $ = id => document.getElementById(id);
+const sicuro = p => { p.catch(e => console.error(e)); return p; };
+const attendi = ms => new Promise(r => setTimeout(r, ms * RITMO));
+// esegue fn più tardi solo se nel frattempo non è iniziata un'altra partita
+function dopo(ms, fn) { const g = S.g; setTimeout(() => { if (S.g === g) fn(); }, ms * RITMO); }
+function dado() { const a = new Uint8Array(1); do { crypto.getRandomValues(a); } while (a[0] >= 252); return 1 + (a[0] % 6); }
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+const num = (x, d = 3) => (x < 0 ? '−' : '+') + Math.abs(x).toFixed(d).replace('.', ',');
+const perc = x => (x * 100).toFixed(1).replace('.', ',') + '%';
+// "il 22,7%" ma "l'11,9%" (elisione davanti a uno, otto, undici, ottanta…)
+const ilPerc = x => { const n = Math.floor(x * 100 + 1e-9); return (n === 1 || n === 8 || n === 11 || (n >= 80 && n <= 89) ? "l'" : 'il ') + perc(x); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dt = d => (d[0] >= d[1] ? `${d[0]}-${d[1]}` : `${d[1]}-${d[0]}`); // dadi, il più alto per primo
+const mossaHtml = t => `<span class="mossa">${esc(t)}</span>`;
+
+function contesto() {
+  const m = S.match;
+  return { cubo: S.g.cubo, proprietario: S.g.proprietario, punteggio: m.lunghezza ? m.punteggio : [0, 0], lunghezza: m.lunghezza, crawford: m.crawford, jacoby: true };
+}
+function puoRaddoppiare(p) {
+  const g = S.g, m = S.match;
+  if (!g || g.fase !== 'preTiro' || g.turno !== p) return false;
+  if (g.proprietario !== -1 && g.proprietario !== p) return false;
+  if (m.lunghezza && (m.crawford || m.punteggio[p] + g.cubo >= m.lunghezza)) return false; // Crawford o cubo inutile
+  return g.cubo < 64;
+}
+function applicaPassi(b, p, passi) { const nb = R.clona(b); for (const s of passi) R.applica(nb, p, s.da, s.a); return nb; }
+function messaggio(t) { $('messaggio').textContent = t; }
+function info(t) { $('info').textContent = t; }
+
+// ---------- flusso della partita ----------
+function nuovaPartita() {
+  if (S.match.finito) S.match = matchNuovo(S.imp.lunghezza);
+  let a, c;
+  do { a = dado(); c = dado(); } while (a === c);
+  S.partite++;
+  S.g = { numero: S.partite, b: R.iniziale(), turno: a > c ? 0 : 1, dadi: [Math.max(a, c), Math.min(a, c)], cubo: 1, proprietario: -1, fase: 'muovi', storia: [], ultima: null, feedback: [], revisione: null };
+  Object.assign(T, { occupato: false, mostra: null, analisiCubo: null, analisiRisposta: null, anteprima: null, esame: null });
+  T.cachePerche.clear();
+  nascondiSuggerimento();
+  disegnaTutor();
+  info(`Tiro d'apertura: tu ${a}, bot ${c}: ${a > c ? 'inizi tu' : 'inizia il bot'}.`);
+  preparaMossa();
+}
+
+function preparaMossa() {
+  const g = S.g;
+  T.legali = R.mosseLegali(g.b, g.turno, g.dadi[0], g.dadi[1]);
+  T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null; T.mostra = null;
+  if (T.legali.lunghezza === 0) {
+    g.storia.push({ giocatore: g.turno, tipo: 'mossa', dadi: g.dadi.slice(), notazione: 'nessuna mossa' });
+    if (g.turno === 1) g.ultima = { giocatore: 1, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
+    messaggio(g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
+    disegna(); salva();
+    dopo(1700, passaTurno);
+    return;
+  }
+  if (g.turno === 0) {
+    if (S.imp.tutor && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, 0, g.dadi, contesto(), PLY_TUTOR));
+    T.ordine = [Math.max(...g.dadi), Math.min(...g.dadi)];
+    messaggioMossa();
+    disegna(); salva();
+  } else {
+    disegna(); salva();
+    mossaBot();
+  }
+}
+
+function passaTurno() {
+  const g = S.g;
+  g.turno = 1 - g.turno; g.dadi = null; g.fase = 'preTiro';
+  T.legali = null; T.passi = []; T.gruppi = []; T.sel = null;
+  iniziaTurno();
+}
+
+async function iniziaTurno() {
+  const g = S.g;
+  salva();
+  if (g.turno === 0) {
+    if (puoRaddoppiare(0)) {
+      T.analisiCubo = S.imp.tutor ? sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR)) : null;
+      messaggio('Tocca a te: tocca la tavola per tirare i dadi, oppure raddoppia.');
+      disegna();
+    } else {
+      messaggio('Tocca a te…');
+      disegna();
+      dopo(600, tira);
+    }
+    return;
+  }
+  T.occupato = true;
+  messaggio('Tocca al bot…');
+  disegna();
+  if (puoRaddoppiare(1)) {
+    const liv = LIVELLI[S.imp.livello];
+    try {
+      const c = await Motore.cubo(g.b, 1, contesto(), liv.ply);
+      if (S.g !== g) return;
+      if (botVuoleRaddoppiare(c, liv)) { T.occupato = false; botRaddoppia(c); return; }
+    } catch (e) { console.error(e); }
+  }
+  await attendi(PAUSA_BOT);
+  if (S.g !== g) return;
+  T.occupato = false;
+  tira();
+}
+
+function tira() {
+  const g = S.g;
+  if (!g || g.fase !== 'preTiro') return;
+  if (g.turno === 0 && T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario }, T.analisiCubo, false);
+  T.analisiCubo = null;
+  g.dadi = [dado(), dado()];
+  g.fase = 'muovi';
+  preparaMossa();
+}
+
+function conferma() {
+  const g = S.g;
+  if (g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.passi.length !== T.legali.lunghezza || T.occupato) return;
+  const nb = applicaPassi(g.b, 0, T.passi);
+  const voce = { giocatore: 0, tipo: 'mossa', dadi: g.dadi.slice(), notazione: R.notazione(T.passi), xgid: R.xgid(g.b, 0, { ...contesto(), dadi: g.dadi }), scelte: T.legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario };
+  g.storia.push(voce);
+  g.ultima = { giocatore: 0, passi: T.passi.slice() };
+  const analisi = T.analisi;
+  g.revisione = null; T.anteprima = null; T.cachePerche.clear();
+  if (analisi) valutaMossa(voce, analisi, nb, R.clona(g.b));
+  g.b = nb;
+  T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null;
+  nascondiSuggerimento();
+  info(`Hai giocato ${dt(voce.dadi)}: ${voce.notazione}.`);
+  if (analisi && conPausa() && R.fuori(g.b, 0) < 15) {
+    g.fase = 'revisione';
+    messaggio('Tocca le mosse in classifica per vederle sulla tavola; poi tocca la tavola per far giocare il bot.');
+    disegna(); salva();
+    return;
+  }
+  dopoMossa(0);
+}
+
+// Fine della pausa di revisione: tocca al bot.
+function via() {
+  const g = S.g;
+  if (!g || g.fase !== 'revisione') return;
+  T.anteprima = null;
+  g.fase = 'muovi';
+  disegnaTutor();
+  dopoMossa(0);
+}
+
+function dopoMossa(p) {
+  const g = S.g;
+  if (R.fuori(g.b, p) === 15) { fineGioco(p, R.valoreVittoria(g.b, p), 'uscita'); return; }
+  passaTurno();
+}
+
+async function mossaBot() {
+  const g = S.g;
+  const liv = LIVELLI[S.imp.livello];
+  const dadi = g.dadi.slice();
+  const legali = T.legali;
+  T.occupato = true;
+  messaggio(`Il bot ha tirato ${dt(dadi)}…`);
+  disegna();
+  let scelta = legali.mosse.length === 1 ? legali.mosse[0] : null;
+  if (!scelta) {
+    try {
+      const lista = await Motore.mosse(g.b, 1, dadi, contesto(), liv.ply);
+      let migliore = null, val = -Infinity;
+      for (const m of lista) {
+        if (!m.chiave) continue;
+        const v = m.eq + (liv.rumore ? gauss() * liv.rumore : 0);
+        if (v > val) { val = v; migliore = m; }
+      }
+      if (migliore) scelta = legali.mosse.find(x => x.chiave === migliore.chiave);
+    } catch (e) { console.error(e); }
+    if (!scelta) scelta = legali.mosse[0];
+  }
+  await attendi(PAUSA_BOT);
+  // animazione passo per passo
+  const bPrima = R.clona(g.b);
+  let b = R.clona(g.b);
+  for (let i = 0; i < scelta.passi.length; i++) {
+    if (S.g !== g) return;
+    const s = scelta.passi[i];
+    R.applica(b, 1, s.da, s.a);
+    T.mostra = b;
+    g.ultima = { giocatore: 1, passi: scelta.passi.slice(0, i + 1), dadi, bPrima };
+    disegna();
+    await attendi(PAUSA_BOT);
+    b = R.clona(b);
+  }
+  if (S.g !== g) return;
+  const notazione = R.notazione(scelta.passi);
+  g.storia.push({ giocatore: 1, tipo: 'mossa', dadi, notazione });
+  g.b = scelta.b; T.mostra = null; T.occupato = false;
+  g.ultima = { giocatore: 1, passi: scelta.passi, dadi, bPrima };
+  info(`Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato: segui le frecce).`);
+  dopoMossa(1);
+}
+
+// Rianima l'ultima mossa del bot, partendo dalla posizione prima della mossa.
+async function rivediMossaBot() {
+  const g = S.g, u = g && g.ultima;
+  if (!u || u.giocatore !== 1 || !u.passi.length || !u.bPrima || T.occupato || T.passi.length) return;
+  T.occupato = true;
+  const b = R.clona(u.bPrima);
+  T.ultimaVis = { ...u, passi: [] };
+  T.mostra = R.clona(b);
+  disegna();
+  await attendi(PAUSA_BOT * 1.5);
+  for (let i = 0; i < u.passi.length && S.g === g; i++) {
+    R.applica(b, 1, u.passi[i].da, u.passi[i].a);
+    T.mostra = R.clona(b);
+    T.ultimaVis = { ...u, passi: u.passi.slice(0, i + 1) };
+    disegna();
+    await attendi(PAUSA_BOT * 1.5);
+  }
+  T.mostra = null; T.ultimaVis = null; T.occupato = false;
+  if (S.g === g) disegna();
+}
+
+// ---------- cubo ----------
+function botVuoleRaddoppiare(c, liv) {
+  if (!c) return false;
+  if (!liv.rumore) return c.raddoppiare;
+  const n = () => gauss() * liv.rumore * 1.5;
+  return Math.min(c.dt + n(), c.dp) > c.nd + n();
+}
+function botAccetta(c, liv) {
+  if (!c) return true;
+  if (!liv.rumore) return c.accettare;
+  return c.dt + gauss() * liv.rumore * 1.5 <= c.dp;
+}
+
+async function raddoppia() {
+  const g = S.g;
+  if (!puoRaddoppiare(0) || T.occupato) return;
+  T.occupato = true;
+  const nuovo = g.cubo * 2;
+  if (T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario }, T.analisiCubo, true);
+  T.analisiCubo = null;
+  g.storia.push({ giocatore: 0, tipo: 'raddoppio', cubo: nuovo });
+  messaggio(`Raddoppi a ${nuovo}: il bot ci pensa…`);
+  nascondiSuggerimento();
+  disegna();
+  const liv = LIVELLI[S.imp.livello];
+  let accetta = true;
+  try { accetta = botAccetta(await Motore.cubo(g.b, 0, contesto(), liv.ply), liv); } catch (e) { console.error(e); }
+  await attendi(PAUSA_BOT);
+  if (S.g !== g) return;
+  T.occupato = false;
+  if (!accetta) {
+    g.storia.push({ giocatore: 1, tipo: 'risposta', decisione: 'passa' });
+    info('Il bot ha passato il tuo raddoppio.');
+    fineGioco(0, 1, 'passa');
+    return;
+  }
+  g.storia.push({ giocatore: 1, tipo: 'risposta', decisione: 'accetta' });
+  g.cubo = nuovo; g.proprietario = 1;
+  info(`Il bot ha accettato: il cubo è a ${nuovo}.`);
+  g.dadi = [dado(), dado()];
+  g.fase = 'muovi';
+  preparaMossa();
+}
+
+function botRaddoppia(c) {
+  const g = S.g;
+  g.fase = 'risposta';
+  g.storia.push({ giocatore: 1, tipo: 'raddoppio', cubo: g.cubo * 2 });
+  preparaRisposta(c);
+  messaggio(`Il bot raddoppia a ${g.cubo * 2}: accetti o passi?`);
+  disegna(); salva();
+}
+function preparaRisposta(c) {
+  const g = S.g;
+  const liv = LIVELLI[S.imp.livello];
+  T.analisiRisposta = !S.imp.tutor ? null : (c && liv.ply === PLY_TUTOR ? Promise.resolve(c) : sicuro(Motore.cubo(g.b, 1, contesto(), PLY_TUTOR)));
+}
+
+function rispondi(accetta) {
+  const g = S.g;
+  if (!g || g.fase !== 'risposta') return;
+  const voce = { giocatore: 0, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario };
+  g.storia.push(voce);
+  if (T.analisiRisposta) valutaRisposta(voce, T.analisiRisposta, accetta);
+  T.analisiRisposta = null;
+  nascondiSuggerimento();
+  if (!accetta) { info('Hai passato il raddoppio del bot.'); fineGioco(1, 1, 'passa'); return; }
+  g.cubo *= 2; g.proprietario = 0;
+  info(`Hai accettato: il cubo è a ${g.cubo}.`);
+  g.dadi = [dado(), dado()];
+  g.fase = 'muovi';
+  preparaMossa();
+}
+
+// ---------- fine partita ----------
+function fineGioco(v, valore, modo) {
+  const g = S.g;
+  let mult = valore;
+  if (modo === 'uscita' && !S.match.lunghezza && g.cubo === 1) mult = 1; // regola Jacoby
+  const punti = modo === 'passa' ? g.cubo : mult * g.cubo;
+  Object.assign(g, { fase: 'fine', vincitore: v, punti, modo, valore: modo === 'passa' ? 1 : valore });
+  const m = S.match;
+  if (m.lunghezza) {
+    m.punteggio[v] = Math.min(m.lunghezza, m.punteggio[v] + punti);
+    if (m.punteggio[v] >= m.lunghezza) m.finito = true;
+    else if (m.crawford) m.crawford = false;
+    else if (!m.crawfordFatta && m.punteggio[v] === m.lunghezza - 1) { m.crawford = true; m.crawfordFatta = true; }
+  } else S.sessione[v] += punti;
+  T.occupato = false; T.mostra = null;
+  messaggio(v === 0 ? `Hai vinto ${punti} punt${punti === 1 ? 'o' : 'i'}.` : `Il bot vince ${punti} punt${punti === 1 ? 'o' : 'i'}.`);
+  salva(); disegna();
+  dopo(900, mostraFine);
+}
+
+// ---------- tutor ----------
+function giudizio(err) {
+  if (err < 0.0005) return { cls: 'ottima', etichetta: 'Migliore' };
+  if (err < 0.04) return { cls: 'buona', etichetta: 'Buona' };
+  if (err < 0.08) return { cls: 'dubbia', etichetta: 'Dubbia' };
+  if (err < 0.16) return { cls: 'errore', etichetta: 'Errore' };
+  return { cls: 'grave', etichetta: 'Grave errore' };
+}
+
+// Classifica delle mosse: la prima con la sua equity, le altre con la differenza; la tua evidenziata.
+function tabellaMosse(lista, chiaveMia, quante = 5) {
+  if (!lista.length) return '';
+  const best = lista[0].eq;
+  const mia = chiaveMia ? lista.findIndex(m => m.chiave === chiaveMia) : -1;
+  const indici = lista.slice(0, quante).map((m, i) => i);
+  if (mia >= quante) indici.push(-1, mia);
+  const riga = i => {
+    if (i === -1) return '<tr class="salto"><td colspan="5">⋮</td></tr>';
+    const m = lista[i];
+    return `<tr${i === mia ? ' class="mia"' : ''}><td class="num">${i + 1}.</td>` +
+      `<td class="mossa">${esc(m.mossa)}${i === mia ? '<span class="tu">tu</span>' : ''}</td>` +
+      `<td class="num">${i ? num(m.eq) : `<b>${num(m.eq)}</b>`}</td><td class="num diff">${i ? num(m.eq - best) : ''}</td><td class="num muted">${m.prob ? perc(m.prob.vince) : ''}</td></tr>`;
+  };
+  return '<table class="lista-mosse"><thead><tr><th>#</th><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>' +
+    indici.map(riga).join('') + '</tbody></table>';
+}
+
+const maiuscola = t => t.charAt(0).toUpperCase() + t.slice(1);
+// "Perché la migliore è meglio di un'altra mossa": differenze misurate tra le due posizioni.
+// best e altra: righe della classifica ({ mossa, prob, mia }).
+function perche(bPrima, best, altra) {
+  if (!best || !altra) return null;
+  const b1 = R.applicaNotazione(bPrima, 0, best.mossa), b2 = R.applicaNotazione(bPrima, 0, altra.mossa);
+  if (!b1 || !b2) return null;
+  const s = Spiega.confronta(bPrima, b1, b2, 0, best.prob, altra.prob);
+  const adatta = t => (altra.mia ? t : t.replace(/\bla tua\b/g, 'l\'altra'));
+  const pro = (s.pro.length ? s.pro : ['nessuna differenza semplice da misurare: conta la disposizione complessiva delle pedine, che gnubg valuta migliore']).map(adatta);
+  const html = `<div class="perche"><b>Perché ${esc(best.mossa)} è meglio ${altra.mia ? 'della tua' : 'di ' + esc(altra.mossa)}</b><ul>` +
+    pro.map(t => `<li>${esc(maiuscola(t))}.</li>`).join('') + '</ul>' +
+    (s.contro.length ? `<p class="contro">In cambio: ${esc(adatta(s.contro.join('; ')))}.</p>` : '') +
+    (s.prob ? `<p class="muted">${esc(s.prob)}</p>` : '') + '</div>';
+  return { html, motivi: s.pro };
+}
+
+async function valutaMossa(voce, promessa, bMia, bPrima) {
+  const g = S.g;
+  try {
+    const chiave = R.chiave(bMia, 0);
+    const lista = await promessa;
+    if (S.g !== g) return;
+    const best = lista[0], mia = lista.find(m => m.chiave === chiave);
+    if (!best || !mia) return;
+    voce.errore = Math.max(0, best.eq - mia.eq);
+    voce.migliore = best.mossa;
+    voce.prob = mia.prob;
+    voce.alternative = lista.slice(0, 3).map(m => ({ mossa: m.mossa, eq: m.eq }));
+    const posto = lista.indexOf(mia) + 1;
+    const html = voce.errore < 0.0005
+      ? `${mossaHtml(voce.notazione)} è la mossa migliore (su ${lista.length}).`
+      : `Hai giocato ${mossaHtml(voce.notazione)}: ${posto}ª su ${lista.length}, ${num(-voce.errore)} dalla migliore.`;
+    // righe della classifica: le prime 5 e, se è più in basso, la tua
+    const iMia = lista.indexOf(mia);
+    const indici = lista.slice(0, 5).map((m, i) => i);
+    if (iMia >= 5) indici.push(iMia);
+    const righe = indici.map(i => ({ pos: i + 1, mossa: lista[i].mossa, eq: lista[i].eq, prob: lista[i].prob, mia: i === iMia }));
+    g.revisione = { bPrima, bMia, righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, dadi: voce.dadi };
+    Object.assign(voce, { bPrima, righe, iMia: g.revisione.iMia, totale: lista.length }); // per rivederla dal riepilogo
+    if (voce.errore >= 0.005) {
+      try { const sp = perche(bPrima, righe[0], righe.find(r => r.mia)); if (sp) voce.perche = sp.motivi; } catch (e) { console.error(e); }
+    }
+    aggiungiFeedback({ ...giudizio(voce.errore), titolo: `Dadi ${dt(voce.dadi)}`, html, mossa: true });
+    if (g.fase === 'revisione') disegna();
+    salva();
+  } catch (e) { console.error(e); }
+}
+
+async function valutaCubo(voce, promessa, haRaddoppiato) {
+  const g = S.g;
+  try {
+    const c = await promessa;
+    if (!c || S.g !== g) return;
+    const conRaddoppio = Math.min(c.dt, c.dp);
+    const err = haRaddoppiato ? Math.max(0, c.nd - conRaddoppio) : Math.max(0, conRaddoppio - c.nd);
+    const vicino = Math.abs(conRaddoppio - c.nd) < 0.06;
+    if (!haRaddoppiato && err < 0.02 && !vicino) return; // decisione ovvia: niente da dire
+    Object.assign(voce, { errore: err, corretta: GnubgParse.descriviCubo(c), c });
+    S.g.storia.push(voce);
+    const fatto = haRaddoppiato ? 'Hai raddoppiato' : 'Non hai raddoppiato';
+    aggiungiFeedback({ ...giudizio(err), titolo: 'Cubo', html: `${fatto}${err >= 0.0005 ? ` (${num(-err)})` : ''}. Giusto: <b>${esc(voce.corretta)}</b>. <span class="muted">Vinci ${ilPerc(c.prob.vince)} (gammon ${perc(c.prob.vinceGammon)}).</span>` });
+    salva();
+  } catch (e) { console.error(e); }
+}
+
+async function valutaRisposta(voce, promessa, accetta) {
+  const g = S.g;
+  try {
+    const c = await promessa;
+    if (!c || S.g !== g) return;
+    voce.errore = accetta === c.accettare ? 0 : Math.abs(c.dt - c.dp);
+    voce.corretta = c.accettare ? 'Accetta' : 'Passa';
+    voce.c = c;
+    aggiungiFeedback({ ...giudizio(voce.errore), titolo: 'Risposta al raddoppio', html: `Hai ${accetta ? 'accettato' : 'passato'}${voce.errore ? ` (${num(-voce.errore)})` : ''}. Giusto: <b>${voce.corretta}</b>. <span class="muted">Vinci ${ilPerc(c.prob.perde)} (gammon ${perc(c.prob.perdeGammon)}).</span>` });
+    salva();
+  } catch (e) { console.error(e); }
+}
+
+function aggiungiFeedback(f) {
+  const g = S.g;
+  if (!g) return;
+  g.feedback = [f, ...(g.feedback || [])].slice(0, 4);
+  disegnaTutor();
+}
+// Quale classifica si sta guardando: una decisione riaperta dal riepilogo (riesame)
+// oppure l'ultima mossa (attiva durante la pausa di revisione).
+function voceEsame() { return T.esame && S.g ? S.g.storia[T.esame.indice] : null; }
+function revAttiva() {
+  const g = S.g;
+  if (!g) return { rev: null, attiva: false };
+  if (T.esame) { const v = voceEsame(); return { rev: v && v.tipo === 'mossa' && v.righe ? v : null, attiva: true }; }
+  return { rev: g.revisione, attiva: g.fase === 'revisione' };
+}
+// Classifica di una mossa; quando è attiva le righe si toccano per vederle sulla tavola.
+function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revisione') {
+  const sel = attiva ? (T.anteprima ?? (T.esame ? rev.iMia : -1)) : -1;
+  const best = rev.righe[0].eq;
+  const righe = rev.righe.map((r, i) => {
+    const salto = i > 0 && r.pos !== rev.righe[i - 1].pos + 1 ? '<tr class="salto"><td colspan="5">⋮</td></tr>' : '';
+    const cls = [r.mia ? 'mia' : '', i === sel ? 'scelta' : '', attiva ? 'tocca' : ''].filter(Boolean).join(' ');
+    return salto + `<tr${cls ? ` class="${cls}"` : ''}${attiva ? ` data-i="${i}"` : ''}><td class="num">${r.pos}.</td>` +
+      `<td class="mossa">${esc(r.mossa)}${r.mia ? '<span class="tu">tu</span>' : ''}</td>` +
+      `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`}</td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${r.prob ? perc(r.prob.vince) : ''}</td></tr>`;
+  }).join('');
+  let html = (attiva ? '<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.</p>' : '') +
+    '<table class="lista-mosse"><thead><tr><th>#</th><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>' + righe + '</tbody></table>';
+  // spiegazione: la migliore contro la mossa scelta (o la tua, se è scelta la migliore)
+  const confronto = sel > 0 ? sel : rev.iMia > 0 ? rev.iMia : -1;
+  if (confronto > 0) {
+    if (!T.cachePerche.has(confronto)) {
+      let sp = null;
+      try { sp = perche(rev.bPrima, rev.righe[0], rev.righe[confronto]); } catch (e) { console.error(e); }
+      T.cachePerche.set(confronto, sp);
+    }
+    const sp = T.cachePerche.get(confronto);
+    if (sp) html += sp.html;
+  }
+  return html;
+}
+// Riesame di una decisione scelta nel riepilogo di fine partita.
+function disegnaEsame() {
+  const v = voceEsame(), box = $('tutor');
+  const { pos, lista } = T.esame;
+  const gz = giudizio(v.errore || 0);
+  let testo, dettaglio;
+  if (v.tipo === 'mossa') {
+    const posto = v.righe[v.iMia].pos;
+    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.errore < 0.0005 ? `${mossaHtml(v.notazione)} è la mossa migliore.` : `Hai giocato ${mossaHtml(v.notazione)}: ${posto}ª su ${v.totale}, ${num(-v.errore)} dalla migliore.`);
+    dettaglio = dettaglioRevisione(v, true);
+  } else if (v.tipo === 'risposta') {
+    testo = `<b>Risposta al raddoppio</b> · Hai ${v.decisione === 'accetta' ? 'accettato' : 'passato'}. Giusto: <b>${esc(v.corretta)}</b>.`;
+    dettaglio = tabellaCubo(v.c, true);
+  } else {
+    testo = `<b>Cubo</b> · ${v.decisione === 'raddoppio' ? 'Hai raddoppiato' : 'Non hai raddoppiato'}. Giusto: <b>${esc(v.corretta)}</b>.`;
+    dettaglio = tabellaCubo(v.c, false);
+  }
+  box.innerHTML = `<div class="esame-testa"><b>Riesame</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
+    `<span class="spazio"></span><button class="ghost" data-esame="-1"${pos ? '' : ' disabled'}>◀</button><button class="ghost" data-esame="1"${pos < lista.length - 1 ? '' : ' disabled'}>▶</button></div>` +
+    `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}</div>`;
+}
+function apriEsame(lista, pos) {
+  T.esame = { lista, pos, indice: lista[pos] };
+  T.anteprima = null;
+  T.cachePerche.clear();
+  const v = voceEsame();
+  messaggio(v.tipo === 'mossa' ? 'Riesame: la tavola mostra la posizione con la tua mossa; tocca le altre mosse in classifica per confrontarle.' : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
+  info('');
+  disegna(); disegnaTutor();
+}
+function chiudiEsame() { T.esame = null; T.anteprima = null; T.cachePerche.clear(); messaggio('Partita finita.'); disegna(); disegnaTutor(); }
+
+function disegnaTutor() {
+  const box = $('tutor');
+  if (T.esame && voceEsame()) { disegnaEsame(); return; }
+  const fb = (S.g && S.g.feedback) || [];
+  if (!S.imp.tutor) { box.innerHTML = '<p class="vuoto">Tutor disattivato: lo riattivi dalle impostazioni ⚙︎. Il suggerimento 💡 resta disponibile.</p>'; return; }
+  if (!fb.length) { box.innerHTML = '<p class="vuoto">Qui vedrai il giudizio sulle tue mosse e sulle decisioni del cubo.</p>'; return; }
+  // la classifica completa solo per l'ultima decisione, a tutta larghezza
+  box.innerHTML = fb.map((f, i) => {
+    const dettaglio = !i ? (f.mossa && S.g.revisione ? dettaglioRevisione(S.g.revisione, S.g.fase === 'revisione') : (f.dettaglio || '')) : '';
+    return `<div class="voce"${i ? ' style="opacity:.6"' : ''}><div class="giudizio"><span class="etichetta ${f.cls}">${f.etichetta}</span>` +
+      `<div class="dettaglio"><b>${esc(f.titolo)}</b> · ${f.html}</div></div>${dettaglio}</div>`;
+  }).join('');
+}
+
+async function suggerimento() {
+  const g = S.g;
+  if (!g || T.occupato) return;
+  const card = $('cardSuggerimento'), box = $('suggerimento');
+  card.hidden = false;
+  box.innerHTML = '<p class="vuoto">Il motore sta analizzando…</p>';
+  try {
+    if (g.fase === 'muovi' && g.turno === 0 && T.legali && T.legali.lunghezza) {
+      $('titoloSuggerimento').textContent = `Migliori mosse con ${dt(g.dadi)}`;
+      if (!T.analisi) T.analisi = sicuro(Motore.mosse(g.b, 0, g.dadi, contesto(), PLY_TUTOR));
+      const lista = await T.analisi;
+      box.innerHTML = tabellaMosse(lista, null) +
+        '<p class="vuoto">Equity di ogni mossa, differenza dalla migliore e probabilità di vincere dopo la mossa.</p>';
+    } else if (g.fase === 'preTiro' && g.turno === 0 && puoRaddoppiare(0)) {
+      $('titoloSuggerimento').textContent = 'Decisione del cubo';
+      if (!T.analisiCubo) T.analisiCubo = sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR));
+      box.innerHTML = tabellaCubo(await T.analisiCubo, false);
+    } else if (g.fase === 'risposta') {
+      $('titoloSuggerimento').textContent = 'Accettare o passare?';
+      if (!T.analisiRisposta) T.analisiRisposta = sicuro(Motore.cubo(g.b, 1, contesto(), PLY_TUTOR));
+      box.innerHTML = tabellaCubo(await T.analisiRisposta, true);
+    } else {
+      box.innerHTML = '<p class="vuoto">Il suggerimento è disponibile quando tocca a te decidere.</p>';
+    }
+  } catch (e) {
+    box.innerHTML = `<p class="vuoto">Analisi non riuscita: ${esc(e.message)}</p>`;
+  }
+}
+function tabellaCubo(c, risposta) {
+  if (!c) return '<p class="vuoto">Nessuna decisione di cubo possibile.</p>';
+  const righe = [['Non raddoppiare', c.nd], ['Raddoppia, accetta', c.dt], ['Raddoppia, passa', c.dp]];
+  const consiglio = risposta ? (c.accettare ? 'Accetta' : 'Passa') : GnubgParse.descriviCubo(c);
+  const p = c.prob;
+  const prob = risposta
+    ? `Tu vinci ${ilPerc(p.perde)} (gammon ${perc(p.perdeGammon)}), il bot ${ilPerc(p.vince)} (gammon ${perc(p.vinceGammon)}).`
+    : `Tu vinci ${ilPerc(p.vince)} (gammon ${perc(p.vinceGammon)}), il bot ${ilPerc(p.perde)} (gammon ${perc(p.perdeGammon)}).`;
+  return `<p class="grande">${esc(consiglio)}</p><table class="lista-mosse">` +
+    righe.map(([n, v]) => `<tr><td>${n}</td><td class="num">${num(v)}</td></tr>`).join('') +
+    `</table><p class="vuoto">${prob} Equity dal punto di vista di chi raddoppia.</p>`;
+}
+function nascondiSuggerimento() { $('cardSuggerimento').hidden = true; }
+
+// ---------- input sulla tavola ----------
+function compatibili() {
+  const k = T.passi.length;
+  return T.legali.sequenze.filter(s => s.passi.length > k && T.passi.every((p, i) => s.passi[i].da === p.da && s.passi[i].a === p.a && s.passi[i].dado === p.dado));
+}
+function sorgenti() {
+  if (!T.legali || T.passi.length >= T.legali.lunghezza) return new Set();
+  const k = T.passi.length;
+  return new Set(compatibili().map(s => s.passi[k].da));
+}
+// destinazioni raggiungibili dalla pedina in src, anche usando più dadi di fila
+function destinazioni(src) {
+  const k = T.passi.length, res = new Map();
+  const somma = st => st.reduce((x, s) => x + s.dado, 0);
+  for (const s of compatibili()) {
+    let cur = src;
+    for (let j = k; j < s.passi.length; j++) {
+      const st = s.passi[j];
+      if (st.da !== cur) break;
+      cur = st.a;
+      const strada = s.passi.slice(k, j + 1);
+      const prima = res.get(cur);
+      if (!prima || strada.length < prima.length || (strada.length === prima.length && somma(strada) < somma(prima))) res.set(cur, strada);
+      if (cur === 0) break;
+    }
+  }
+  return res;
+}
+// Dadi ancora da usare, nell'ordine scelto (il primo è quello che usa il tocco su una pedina).
+function dadiRimasti() {
+  const g = S.g;
+  if (g.dadi[0] === g.dadi[1]) return new Array(Math.max(0, T.legali.lunghezza - T.passi.length)).fill(g.dadi[0]);
+  const usati = T.passi.map(s => s.dado);
+  return T.ordine.filter(d => !usati.includes(d));
+}
+const mossaCompleta = () => T.legali && T.passi.length === T.legali.lunghezza;
+function messaggioMossa() {
+  const g = S.g;
+  if (mossaCompleta()) { messaggio('Mossa completa: tocca i dadi per confermare, oppure Annulla.'); return; }
+  const r = dadiRimasti();
+  const inizio = T.passi.length ? '' : `Hai tirato ${dt(g.dadi)}: `;
+  messaggio(inizio + (r.length > 1 && r[0] !== r[1]
+    ? `tocca una pedina per muovere il ${r[0]} (tocca i dadi per usare prima il ${r[1]}), o trascinala.`
+    : `tocca una pedina per muovere il ${r[0]}, o trascinala.`));
+}
+// Tocco su una pedina: la muove del primo dado disponibile (se con quello non può, del secondo).
+function tocca(zona) {
+  const g = S.g;
+  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato || mossaCompleta() || zona === null || zona === 0) return;
+  const k = T.passi.length, comp = compatibili();
+  for (const d of new Set(dadiRimasti())) {
+    const seq = comp.find(x => x.passi[k].da === zona && x.passi[k].dado === d);
+    if (seq) {
+      T.passi.push(seq.passi[k]);
+      T.gruppi.push(1);
+      T.sel = null;
+      messaggioMossa();
+      disegna();
+      return;
+    }
+  }
+  const b = applicaPassi(g.b, 0, T.passi);
+  if (b[0][zona === 25 ? 24 : zona - 1] > 0) messaggio('Questa pedina non può muovere con i dadi rimasti.');
+}
+// Trascinamento: porta la pedina sulla destinazione scelta (anche usando entrambi i dadi).
+function muoviVerso(da, z) {
+  const strada = destinazioni(da).get(z);
+  T.sel = null;
+  if (strada) { T.passi.push(...strada); T.gruppi.push(strada.length); messaggioMossa(); }
+  disegna();
+}
+// Tocco sui dadi: a mossa completa conferma, altrimenti inverte l'ordine.
+function toccaDadi() {
+  const g = S.g;
+  if (g && g.fase === 'revisione') { via(); return; } // in revisione i dadi fanno da «Gioca il bot»
+  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato || !T.legali.lunghezza) return;
+  if (mossaCompleta()) { conferma(); return; }
+  if (g.dadi[0] !== g.dadi[1]) { T.ordine.reverse(); messaggioMossa(); disegna(); }
+}
+const sulDadi = (x, y) => S.g && S.g.turno === 0 && (S.g.fase === 'muovi' || S.g.fase === 'revisione') && S.g.dadi && Math.abs(x - (RX + 3 * PW)) <= 64 && Math.abs(y - CY) <= 34;
+function annulla() {
+  if (!T.gruppi.length) return;
+  T.passi.splice(T.passi.length - T.gruppi.pop());
+  T.sel = null;
+  messaggioMossa();
+  disegna();
+}
+
+// ---------- disegno della tavola (SVG 1000 × 640) ----------
+const PW = 64, LX = 88, RX = 528, BX = 472, BW = 56, TX = 936, TW = 52, TOP = 32, BOT = 608, PL = 232, RAGGIO = 27, PASSO = 50, CY = 320;
+const COL = { telaio: '#5a3b22', panno: '#1f4d3a', puntoA: '#e6d7b8', puntoB: '#b5452f', chiara: '#f7f1e3', bordoChiara: '#8a7d66', scura: '#2a2724', bordoScura: '#000', oro: '#e8b84a', verde: '#7be0a0', freccia: '#ffb347', anteprima: '#5cc8ff', colpo: '#ff5a4a' };
+function xPunto(q) {
+  if (q <= 6) return RX + (6 - q) * PW + PW / 2;
+  if (q <= 12) return LX + (12 - q) * PW + PW / 2;
+  if (q <= 18) return LX + (q - 13) * PW + PW / 2;
+  return RX + (q - 19) * PW + PW / 2;
+}
+const inAlto = q => q >= 13;
+const yPedina = (q, i) => (inAlto(q) ? TOP + RAGGIO + i * PASSO : BOT - RAGGIO - i * PASSO);
+const qDi = (p, punto) => (p === 0 ? punto : 25 - punto); // punto del giocatore p → numerazione della tavola (la tua)
+
+function pedina(x, y, chiara, evidenzia) {
+  const bordo = evidenzia ? COL.oro : chiara ? COL.bordoChiara : COL.bordoScura;
+  return `<circle cx="${x}" cy="${y}" r="${RAGGIO}" fill="${chiara ? COL.chiara : COL.scura}" stroke="${bordo}" stroke-width="${evidenzia ? 5 : 2}"/>` +
+    `<circle cx="${x}" cy="${y}" r="${RAGGIO - 8}" fill="none" stroke="${chiara ? '#d9cfbb' : '#46413c'}" stroke-width="2"/>`;
+}
+function dadoSvg(x, y, v, spento, opacita) {
+  const s = 46, r = 4.6, o = 11;
+  const pos = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] }[v];
+  return `<g opacity="${opacita ?? (spento ? 0.35 : 1)}"><rect x="${x - s / 2}" y="${y - s / 2}" width="${s}" height="${s}" rx="8" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+    pos.map(([a, b]) => `<circle cx="${x + a * o}" cy="${y + b * o}" r="${r}" fill="#2a2724"/>`).join('') + '</g>';
+}
+const numeroPila = (x, y, n, chiara) => `<text x="${x}" y="${y + 7}" text-anchor="middle" font-size="20" font-weight="700" fill="${chiara ? '#222' : '#fff'}" font-family="system-ui">${n}</text>`;
+
+// Posizione della pedina del bot coinvolta in un passo, sulla posizione bb (prima o dopo il passo).
+// Posizione della pedina del giocatore p coinvolta in un passo, sulla posizione bb (prima o dopo il passo).
+function posPedina(bb, p, punto) {
+  const alto = n => Math.max(n - 1, 0);
+  if (punto === 25) return { x: BX + BW / 2, y: p === 1 ? CY + 44 + Math.min(alto(bb[1][24]), 3) * 40 : CY - 44 - Math.min(alto(bb[0][24]), 3) * 40 };
+  if (punto === 0) return p === 1 ? { x: TX + TW / 2, y: TOP + 12 + alto(R.fuori(bb, 1)) * 15 } : { x: TX + TW / 2, y: BOT - 14 - alto(R.fuori(bb, 0)) * 15 };
+  const q = qDi(p, punto);
+  return { x: xPunto(q), y: yPedina(q, Math.min(alto(bb[p][punto - 1]), 4)) };
+}
+function freccia(a, b, colore = COL.freccia, punta = 'punta') {
+  // curva verso il centro della tavola, così le frecce sulla stessa fila non escono dal bordo
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  const cx = mx + (500 - mx) * 0.2, cy = my + (CY - my) * 0.4;
+  const dx = b.x - cx, dy = b.y - cy, l = Math.hypot(dx, dy) || 1;
+  const ex = b.x - (dx / l) * RAGGIO * 0.75, ey = b.y - (dy / l) * RAGGIO * 0.75;
+  const d = `M${a.x.toFixed(1)},${a.y.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`;
+  return `<path d="${d}" fill="none" stroke="#000" stroke-opacity=".4" stroke-width="10" stroke-linecap="round"/>` +
+    `<path d="${d}" fill="none" stroke="${colore}" stroke-width="5.5" stroke-linecap="round" marker-end="url(#${punta})"/>`;
+}
+// Restituisce [sotto, sopra]: i "fantasmi" vanno sotto le pedine, frecce e colpi sopra.
+function mossaSvg(u) {
+  if (!u || !u.bPrima || !u.passi.length) return ['', ''];
+  const p = u.giocatore, colore = p === 1 ? COL.freccia : COL.anteprima, punta = p === 1 ? 'punta' : 'punta2';
+  const sotto = [], sopra = [];
+  const b = R.clona(u.bPrima);
+  u.passi.forEach((s, i) => {
+    const p0 = posPedina(b, p, s.da);
+    const intermedio = s.da !== 25 && u.passi.slice(0, i).some(t => t.a === s.da);
+    R.applica(b, p, s.da, s.a);
+    const p1 = posPedina(b, p, s.a);
+    if (intermedio) sopra.push(`<circle cx="${p0.x}" cy="${p0.y}" r="7" fill="${colore}" stroke="#000" stroke-opacity=".4" stroke-width="2"/>`);
+    else sotto.push(`<circle cx="${p0.x}" cy="${p0.y}" r="${RAGGIO - 1}" fill="${p === 1 ? COL.scura : COL.chiara}" fill-opacity=".3" stroke="${p === 1 ? '#000' : '#fff'}" stroke-opacity=".7" stroke-width="2" stroke-dasharray="5 4"/>`);
+    sopra.push(freccia(p0, p1, colore, punta));
+    if (s.colpo) sopra.push(`<circle cx="${p1.x}" cy="${p1.y}" r="${RAGGIO + 4}" fill="none" stroke="${COL.colpo}" stroke-width="4"/>`);
+  });
+  return [sotto.join(''), sopra.join('')];
+}
+
+// Mossa da mostrare sulla tavola durante la revisione: quella scelta in classifica, altrimenti la tua.
+function anteprima() {
+  const { rev } = revAttiva();
+  if (!rev) return null;
+  const i = T.anteprima ?? (T.esame ? rev.iMia : null);
+  if (i === null) return null;
+  const r = rev.righe[i];
+  const x = r && R.passiDaNotazione(rev.bPrima, 0, r.mossa);
+  return x ? { b: x.b, passi: x.passi, bPrima: rev.bPrima, riga: r, i } : null;
+}
+
+function disegna() {
+  const g = S.g;
+  const svg = $('tavola');
+  if (!g) { svg.innerHTML = ''; disegnaAzioni(); return; }
+  const esame = voceEsame();
+  const ant = g.fase === 'revisione' || esame ? anteprima() : null;
+  const b = ant ? ant.b : esame && esame.bPrima ? esame.bPrima : T.mostra || (T.passi.length ? applicaPassi(g.b, 0, T.passi) : g.b);
+  const mioTurno = g.turno === 0 && g.fase === 'muovi' && T.legali && !T.occupato;
+  const src = mioTurno ? sorgenti() : new Set();
+  const dest = mioTurno && T.sel !== null ? destinazioni(T.sel) : new Map();
+  svg.classList.toggle('trascinabile', !!mioTurno);
+  const trascino = T.drag && T.drag.mosso;
+  // posizione da disegnare: durante il trascinamento la pedina presa non è più sul suo punto
+  const bVis = trascino ? R.clona(b) : b;
+  if (trascino) bVis[0][T.drag.da === 25 ? 24 : T.drag.da - 1]--;
+  const u = ant ? { giocatore: 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
+  const [fantasmi, frecce] = !T.passi.length && !trascino && u && (u.giocatore === 1 || ant) ? mossaSvg(u) : ['', ''];
+  const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
+  const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];
+  // telaio, panno, vassoio
+  o.push(`<rect x="72" y="16" width="${TX + TW + 8 - 72}" height="608" rx="10" fill="${COL.telaio}"/>`);
+  o.push(`<rect x="${LX}" y="${TOP}" width="${6 * PW}" height="${BOT - TOP}" fill="${COL.panno}"/>`);
+  o.push(`<rect x="${RX}" y="${TOP}" width="${6 * PW}" height="${BOT - TOP}" fill="${COL.panno}"/>`);
+  o.push(`<rect x="${TX}" y="${TOP}" width="${TW}" height="${BOT - TOP}" rx="4" fill="#3b2715"/>`);
+  // punte e numeri (dal tuo punto di vista)
+  for (let q = 1; q <= 24; q++) {
+    const x = xPunto(q), alto = inAlto(q);
+    const yb = alto ? TOP : BOT, yp = alto ? TOP + PL : BOT - PL;
+    o.push(`<polygon points="${x - PW / 2 + 2},${yb} ${x + PW / 2 - 2},${yb} ${x},${yp}" fill="${q % 2 ? COL.puntoB : COL.puntoA}"/>`);
+    o.push(`<text x="${x}" y="${alto ? 12 : 636}" text-anchor="middle" font-size="15" fill="currentColor" opacity=".6" font-family="system-ui">${q}</text>`);
+  }
+  // evidenziazioni
+  for (let q = 1; q <= 24; q++) {
+    const x = xPunto(q), alto = inAlto(q);
+    let colore = null, op = 0;
+    if (T.sel === q) { colore = COL.oro; op = 0.35; } else if (src.has(q) && T.sel === null) { colore = COL.oro; op = 0.16; }
+    if (dest.has(q)) { colore = COL.verde; op = 0.28; }
+    if (colore) o.push(`<rect x="${x - PW / 2}" y="${alto ? TOP : CY}" width="${PW}" height="${alto ? CY - TOP : BOT - CY}" fill="${colore}" opacity="${op}"/>`);
+  }
+  // da dove sono partite le pedine del bot (sotto le pedine: si vedono solo dove il punto è rimasto vuoto)
+  o.push(fantasmi);
+  // pedine sui punti
+  for (let q = 1; q <= 24; q++) {
+    const n0 = bVis[0][q - 1], n1 = bVis[1][24 - q], n = n0 || n1;
+    if (!n) continue;
+    const chiara = n0 > 0, x = xPunto(q), vis = Math.min(n, 5);
+    for (let i = 0; i < vis; i++) o.push(pedina(x, yPedina(q, i), chiara, T.sel === q && i === vis - 1));
+    if (n > 5) o.push(numeroPila(x, yPedina(q, 4), n, chiara));
+  }
+  // barra
+  const bx = BX + BW / 2;
+  o.push(`<rect x="${BX}" y="16" width="${BW}" height="608" fill="${COL.telaio}"/>`);
+  if (T.sel === 25) o.push(`<rect x="${BX}" y="${TOP}" width="${BW}" height="${CY - TOP}" fill="${COL.oro}" opacity=".35"/>`);
+  for (let i = 0; i < bVis[0][24]; i++) o.push(pedina(bx, CY - 44 - Math.min(i, 3) * 40, true, T.sel === 25 && i === bVis[0][24] - 1));
+  if (bVis[0][24] > 4) o.push(numeroPila(bx, CY - 44 - 3 * 40, bVis[0][24], true));
+  for (let i = 0; i < b[1][24]; i++) o.push(pedina(bx, CY + 44 + Math.min(i, 3) * 40, false));
+  if (b[1][24] > 4) o.push(numeroPila(bx, CY + 44 + 3 * 40, b[1][24], false));
+  // vassoio: pedine uscite (tue in basso, del bot in alto)
+  const f0 = R.fuori(b, 0), f1 = R.fuori(b, 1);
+  for (let i = 0; i < f0; i++) o.push(`<rect x="${TX + 5}" y="${BOT - 6 - (i + 1) * 15}" width="${TW - 10}" height="13" rx="3" fill="${COL.chiara}" stroke="${COL.bordoChiara}"/>`);
+  for (let i = 0; i < f1; i++) o.push(`<rect x="${TX + 5}" y="${TOP + 6 + i * 15}" width="${TW - 10}" height="13" rx="3" fill="${COL.scura}" stroke="#555"/>`);
+  const contatore = (y, n) => `<text x="${TX + TW / 2}" y="${y}" text-anchor="middle" font-size="19" font-weight="800" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke" font-family="system-ui">${n}</text>`;
+  if (f0) o.push(contatore(BOT - 6 - f0 * 15 - 7, f0));
+  if (f1) o.push(contatore(TOP + 6 + f1 * 15 + 19, f1));
+  if (dest.has(0)) o.push(`<rect x="${TX}" y="${CY}" width="${TW}" height="${BOT - CY}" rx="4" fill="${COL.verde}" opacity=".45"/>`);
+  // segnaposto delle destinazioni
+  for (const q of dest.keys()) {
+    if (q === 0) continue;
+    o.push(`<circle cx="${xPunto(q)}" cy="${yPedina(q, Math.min(b[0][q - 1], 4))}" r="${RAGGIO - 4}" fill="none" stroke="${COL.verde}" stroke-width="4" stroke-dasharray="7 5"/>`);
+  }
+  // dadi (a destra i tuoi, a sinistra quelli del bot)
+  if (g.dadi && g.fase !== 'fine') {
+    const cx = g.turno === 0 ? RX + 3 * PW : LX + 3 * PW;
+    const usati = T.passi.map(s => s.dado);
+    const mie = g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
+    const [d1, d2] = mie && T.ordine ? T.ordine : g.dadi;
+    if (mie && mossaCompleta()) {
+      o.push(`<rect x="${cx - 64}" y="${CY - 32}" width="128" height="64" rx="12" fill="${COL.verde}" fill-opacity=".18" stroke="${COL.verde}" stroke-width="4"/>`);
+    } else if (mie) {
+      const primo = d1 === d2 ? 0 : !usati.includes(d1) ? 0 : 1;
+      o.push(`<rect x="${cx - 30 + primo * 60 - 29}" y="${CY - 29}" width="58" height="58" rx="11" fill="none" stroke="${COL.oro}" stroke-width="4"/>`);
+    }
+    if (d1 === d2) {
+      const resto = 4 - usati.length;
+      o.push(dadoSvg(cx - 30, CY, d1, resto < 1), dadoSvg(cx + 30, CY, d2, resto < 2));
+      if (g.turno === 0 && resto > 0 && resto < 4) o.push(`<text x="${cx + 64}" y="${CY + 7}" font-size="20" fill="#fff" font-weight="700">×${resto}</text>`);
+    } else {
+      o.push(dadoSvg(cx - 30, CY, d1, usati.includes(d1)), dadoSvg(cx + 30, CY, d2, usati.includes(d2)));
+    }
+  }
+  // nel riesame: i dadi della mossa che stai guardando
+  if (esame && esame.dadi) o.push(dadoSvg(RX + 3 * PW - 30, CY, Math.max(...esame.dadi)), dadoSvg(RX + 3 * PW + 30, CY, Math.min(...esame.dadi)));
+  // dadi dell'ultimo tiro del bot, in trasparenza, mentre tocca a te
+  if (g.turno === 0 && u && u.giocatore === 1 && u.dadi && g.fase !== 'fine') {
+    o.push(dadoSvg(LX + 3 * PW - 30, CY, u.dadi[0], false, 0.5), dadoSvg(LX + 3 * PW + 30, CY, u.dadi[1], false, 0.5));
+  }
+  // frecce della mossa del bot
+  o.push(frecce);
+  // cubo: al centro se libero, verso chi lo possiede
+  const cuboVal = esame && esame.cuboVal ? esame.cuboVal : g.cubo, cuboProp = esame && esame.prop !== undefined ? esame.prop : g.proprietario;
+  const cuboY = cuboProp === -1 ? CY : cuboProp === 0 ? BOT - 26 : TOP + 26;
+  o.push(`<rect x="16" y="${cuboY - 24}" width="48" height="48" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+    `<text x="40" y="${cuboY + 8}" text-anchor="middle" font-size="22" font-weight="800" fill="#2a2724" font-family="system-ui">${cuboVal === 1 ? 64 : cuboVal}</text>`);
+  if (S.match.lunghezza && S.match.crawford) o.push(`<text x="40" y="${CY + 44}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7" font-family="system-ui">Crawford</text>`);
+  // zone toccabili (sopra a tutto)
+  for (let q = 1; q <= 24; q++) {
+    const x = xPunto(q), alto = inAlto(q);
+    o.push(`<rect class="zona" data-z="${q}" x="${x - PW / 2}" y="${alto ? 0 : CY}" width="${PW}" height="${alto ? CY : 640 - CY}" fill="transparent"/>`);
+  }
+  o.push(`<rect class="zona" data-z="25" x="${BX}" y="0" width="${BW}" height="640" fill="transparent"/>`);
+  o.push(`<rect class="zona" data-z="0" x="${TX - 4}" y="0" width="${TW + 12}" height="640" fill="transparent"/>`);
+  // pedina trascinata (segue il dito)
+  if (trascino) o.push(`<g id="volante" transform="translate(${T.drag.x.toFixed(1)},${T.drag.y.toFixed(1)})" pointer-events="none">` +
+    `<circle r="${RAGGIO + 3}" cy="5" fill="#000" opacity=".3"/>${pedina(0, 0, true, true)}</g>`);
+  svg.innerHTML = o.join('');
+  document.body.classList.toggle('in-revisione', g.fase === 'revisione' || !!esame);
+  disegnaInfo(b);
+  disegnaAzioni();
+}
+
+function disegnaInfo(b) {
+  const m = S.match;
+  $('sottotitolo').textContent = (T.motorePronto ? '' : 'Carico il motore… · ') + `Bot: ${nomeLivello(S.imp.livello)}` + (S.imp.tutor ? ' · tutor attivo' : '');
+  $('punteggio').innerHTML = m.lunghezza
+    ? `Match a ${m.lunghezza}: <b>tu ${m.punteggio[0]}</b> · <b>bot ${m.punteggio[1]}</b>${m.crawford ? ' (Crawford)' : ''}`
+    : `Money: <b>tu ${S.sessione[0]}</b> · <b>bot ${S.sessione[1]}</b>`;
+  if (b) $('pip').textContent = `Pip: tu ${R.pip(b, 0)} · bot ${R.pip(b, 1)}`;
+}
+
+function disegnaAzioni() {
+  const g = S.g, box = $('azioni');
+  const bottoni = [];
+  const btn = (testo, azione, cls = '', disab = false) => bottoni.push(`<button class="${cls}" data-a="${azione}"${disab ? ' disabled' : ''}>${testo}</button>`);
+  if (!g) btn('Nuova partita', 'nuova', 'primary');
+  else if (g.fase === 'fine') { btn(T.esame ? '◀ Riepilogo' : 'Riepilogo', 'riepilogo', 'ghost'); btn(S.match.finito ? 'Nuovo match…' : 'Prossima partita', 'avanti', 'primary'); }
+  else if (g.fase === 'risposta' && g.turno === 1) { btn('Passa', 'passa', 'ghost'); btn('Accetta', 'accetta', 'primary'); }
+  else if (g.fase === 'revisione') btn('▶ Gioca il bot', 'via', 'primary');
+  else if (g.turno === 0 && g.fase === 'preTiro' && puoRaddoppiare(0)) { btn(`Raddoppia a ${g.cubo * 2}`, 'raddoppia', 'ghost', T.occupato); btn('Tira i dadi', 'tira', 'primary', T.occupato); }
+  else if (g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza) {
+    btn('Annulla', 'annulla', 'ghost', !T.passi.length || T.occupato);
+    btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || T.occupato);
+  } else btn(g.turno === 1 ? 'Gioca il bot…' : 'Attendi…', 'niente', 'ghost', true);
+  box.innerHTML = bottoni.join('');
+  const decidoIo = g && ((g.turno === 0 && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(0)))) || g.fase === 'risposta');
+  $('btnSuggerimento').disabled = !decidoIo || T.occupato;
+  const u = g && g.ultima;
+  $('btnRivedi').hidden = !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
+  $('btnRivedi').disabled = T.occupato;
+}
+
+// ---------- fine partita: riepilogo ----------
+// Rating stile FIBS (l'"Elo" del backgammon, 1500 = media) dalla formula usata da gnubg (Kees van den Doel):
+// 2050 − (8798 + 25526/N)·errore medio per mossa − (863 − 519/N)·errore medio per decisione di cubo.
+// N è la lunghezza del match; per le partite a soldi si usa 7.
+const ratingStimato = (epm, epc, n = 7) => Math.round(2050 - (8798 + 25526 / n) * epm - (863 - 519 / n) * epc);
+// la formula è lineare: sotto 1000 non ha più senso un numero preciso
+const mostraRating = r => (r === null ? '—' : r < 1000 ? 'sotto 1000' : `≈ ${r}`);
+const nomeLivello = k => `${LIVELLI[k].nome} · rating ≈ ${LIVELLI[k].rating}`;
+function valutaLivello(tasso) {
+  const scala = [[2, 'soprannaturale'], [5, 'classe mondiale'], [8, 'esperto'], [12, 'avanzato'], [18, 'intermedio'], [26, 'dilettante'], [35, 'principiante'], [Infinity, 'molto debole']];
+  return scala.find(([s]) => tasso < s)[1];
+}
+function mostraFine() {
+  const g = S.g;
+  if (!g || g.fase !== 'fine') return;
+  const vinto = g.vincitore === 0;
+  const tipo = g.modo === 'passa' ? (vinto ? 'il bot ha passato il raddoppio' : 'hai passato il raddoppio') : ['', 'partita semplice', 'gammon', 'backgammon'][g.valore];
+  const valutate = g.storia.filter(v => v.giocatore === 0 && typeof v.errore === 'number');
+  const totale = valutate.reduce((s, v) => s + v.errore, 0);
+  const errori = valutate.filter(v => v.errore >= 0.04).sort((a, b) => b.errore - a.errore);
+  const m = S.match;
+  let rivedibili = [];
+  let html = `<h3>${vinto ? 'Hai vinto' : 'Ha vinto il bot'}: ${g.punti} punt${g.punti === 1 ? 'o' : 'i'}</h3><p class="muted">${tipo}${g.cubo > 1 ? `, cubo a ${g.cubo}` : ''}.`;
+  if (m.lunghezza) html += ` Match a ${m.lunghezza}: tu ${m.punteggio[0]}, bot ${m.punteggio[1]}.${m.finito ? ` <b>${m.punteggio[0] >= m.lunghezza ? 'Match vinto!' : 'Match perso.'}</b>` : ''}`;
+  html += '</p>';
+  if (valutate.length) {
+    const tasso = (totale / valutate.length) * 1000;
+    html += `<p>Decisioni valutate: <b>${valutate.length}</b> · errore totale <b>${num(-totale)}</b> · tasso d'errore <b>${tasso.toFixed(1).replace('.', ',')}</b> (livello stimato: ${valutaLivello(tasso)}).</p>`;
+    // rating stimato: di questa partita e di tutte quelle giocate finora
+    const mosse = valutate.filter(v => v.tipo === 'mossa'), cubi = valutate.filter(v => v.tipo !== 'mossa');
+    const somma = a => a.reduce((x, v) => x + v.errore, 0);
+    if (!g.statContata) {
+      Object.assign(S.stat, { mosse: S.stat.mosse + mosse.length, errMosse: S.stat.errMosse + somma(mosse), cubi: S.stat.cubi + cubi.length, errCubi: S.stat.errCubi + somma(cubi) });
+      g.statContata = true;
+      salva();
+    }
+    const n = m.lunghezza || 7;
+    const rp = mosse.length >= 10 ? ratingStimato(somma(mosse) / mosse.length, cubi.length ? somma(cubi) / cubi.length : 0, n) : null;
+    const st = S.stat;
+    const rt = st.mosse ? ratingStimato(st.errMosse / st.mosse, st.cubi ? st.errCubi / st.cubi : 0, n) : null;
+    html += `<p>Il tuo rating stimato: <b>${rp === null ? 'servono almeno 10 mosse valutate' : mostraRating(rp)}</b> in questa partita` + (st.mosse > mosse.length ? `, <b>${mostraRating(rt)}</b> su tutte le ${st.mosse} mosse valutate finora` : '') +
+      `. <span class="muted">Il bot (${esc(LIVELLI[S.imp.livello].nome)}) è ≈ ${LIVELLI[S.imp.livello].rating}. Stima con la formula di gnubg: diventa affidabile dopo qualche centinaio di mosse.</span></p>`;
+    rivedibili = errori.filter(v => v.bPrima && (v.righe || v.c)).map(v => g.storia.indexOf(v));
+    if (rivedibili.length) html += '<p class="muted" style="margin-bottom:0">Tocca un errore per rivederlo sulla tavola.</p>';
+    html += errori.length ? '<ul class="errori-partita">' + errori.map(v => {
+      const gz = giudizio(v.errore);
+      const k = rivedibili.indexOf(g.storia.indexOf(v));
+      const cosa = v.tipo === 'mossa' ? `Dadi ${dt(v.dadi)}: hai giocato ${mossaHtml(v.notazione)}, meglio ${mossaHtml(v.migliore)}${v.perche && v.perche[0] ? ` <span class="muted">(${esc(v.perche[0])})</span>` : ''}`
+        : v.tipo === 'risposta' ? `Risposta al raddoppio: giusto <b>${esc(v.corretta)}</b>` : `Cubo: giusto <b>${esc(v.corretta)}</b>`;
+      return `<li${k >= 0 ? ` class="cliccabile" data-k="${k}"` : ''}><span class="etichetta ${gz.cls}">${gz.etichetta} ${num(-v.errore)}</span> ${cosa}</li>`;
+    }).join('') + '</ul>' : '<p>Nessun errore significativo. Ottimo!</p>';
+  } else if (S.imp.tutor) html += '<p class="muted">Nessuna decisione valutata in questa partita.</p>';
+  $('fineCorpo').innerHTML = html;
+  T.rivedibili = rivedibili;
+  $('btnAvanti').textContent = m.finito ? 'Nuovo match…' : 'Prossima partita';
+  // la scelta precedente non deve valere se la finestra si chiude con Esc
+  if (!$('dlgFine').open) { $('dlgFine').returnValue = ''; $('dlgFine').showModal(); }
+}
+
+// ---------- impostazioni ----------
+function apriImpostazioni() {
+  $('impLivello').innerHTML = Object.keys(LIVELLI).map(k => `<option value="${k}">${nomeLivello(k)}</option>`).join('');
+  $('impLivello').value = S.imp.livello;
+  $('impTutor').checked = S.imp.tutor;
+  $('impPausa').checked = S.imp.pausa !== false;
+  $('dlgImpostazioni').showModal();
+}
+$('dlgImpostazioni').addEventListener('close', () => {
+  S.imp.livello = $('impLivello').value;
+  S.imp.tutor = $('impTutor').checked;
+  S.imp.pausa = $('impPausa').checked;
+  salva();
+  disegnaTutor();
+  disegna();
+});
+
+// ---------- nuovo match: money o match a punti ----------
+const LUNGHEZZE = [1, 3, 5, 7, 9, 11, 13, 15, 17, 21, 25];
+const SCELTA = { tipo: 'money', punti: 5 };
+function disegnaNuovo() {
+  for (const b of $('nuovoTipo').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === SCELTA.tipo);
+  $('nuovoPunti').innerHTML = LUNGHEZZE.map(n => `<button type="button" data-n="${n}" class="${n === SCELTA.punti ? 'on' : ''}">${n}</button>`).join('');
+  $('nuovoPerMatch').hidden = SCELTA.tipo !== 'match';
+  $('nuovoPerMoney').hidden = SCELTA.tipo !== 'money';
+}
+function apriNuovo() {
+  SCELTA.tipo = S.imp.lunghezza ? 'match' : 'money';
+  SCELTA.punti = S.imp.lunghezza || SCELTA.punti;
+  $('nuovoLivello').innerHTML = Object.keys(LIVELLI).map(k => `<option value="${k}">${nomeLivello(k)}</option>`).join('');
+  $('nuovoLivello').value = S.imp.livello;
+  disegnaNuovo();
+  $('dlgNuovo').returnValue = '';
+  $('dlgNuovo').showModal();
+}
+$('nuovoTipo').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { SCELTA.tipo = b.dataset.t; disegnaNuovo(); } });
+$('nuovoPunti').addEventListener('click', e => { const b = e.target.closest('button[data-n]'); if (b) { SCELTA.punti = +b.dataset.n; disegnaNuovo(); } });
+$('dlgNuovo').addEventListener('close', () => {
+  if ($('dlgNuovo').returnValue !== 'inizia') return;
+  const m = S.match;
+  const inCorso = (S.g && S.g.fase !== 'fine') || (m.lunghezza && !m.finito && (m.punteggio[0] || m.punteggio[1]));
+  if (inCorso && !confirm(m.lunghezza ? 'Abbandonare il match in corso?' : 'Abbandonare la partita in corso?')) return;
+  S.imp.lunghezza = SCELTA.tipo === 'match' ? SCELTA.punti : 0;
+  S.imp.livello = $('nuovoLivello').value;
+  S.match = matchNuovo(S.imp.lunghezza);
+  S.sessione = [0, 0];
+  salva();
+  nuovaPartita();
+});
+// dopo una partita: la prossima, oppure (a match finito) la scelta del nuovo match
+function avanti() { if (S.match.finito) apriNuovo(); else nuovaPartita(); }
+$('dlgFine').addEventListener('close', () => { if ($('dlgFine').returnValue === 'avanti') avanti(); });
+$('btnNuovoMatch').addEventListener('click', apriNuovo);
+
+// ---------- eventi ----------
+// Tocco tollerante: sul telefono le punte sono strette, quindi un tocco vale per la zona valida
+// (pedina da muovere o destinazione) più vicina, se è entro poco più di una punta di distanza.
+function zonaToccata(x, y) {
+  const esatta = x >= TX - 4 ? 0 : (x >= BX && x < BX + BW) ? 25 : null;
+  let zona = esatta;
+  if (zona === null) {
+    for (let q = 1; q <= 24; q++) if (Math.abs(xPunto(q) - x) <= PW / 2 && inAlto(q) === (y < CY)) zona = q;
+  }
+  const g = S.g;
+  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato) return zona;
+  const candidati = new Set(sorgenti());
+  if (T.sel !== null) for (const d of destinazioni(T.sel).keys()) candidati.add(d);
+  if (candidati.has(zona)) return zona;
+  let migliore = zona, distanza = Infinity;
+  for (const z of candidati) {
+    const cx = z === 25 ? BX + BW / 2 : z === 0 ? TX + TW / 2 : xPunto(z);
+    if (z >= 1 && z <= 24 && inAlto(z) !== (y < CY)) continue;
+    const d = Math.abs(cx - x);
+    if (d < distanza && d <= PW * 0.9) { distanza = d; migliore = z; }
+  }
+  return migliore;
+}
+function puntoSvg(e) {
+  const svg = $('tavola'), pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+// Dove è stata lasciata la pedina trascinata: la destinazione valida più vicina.
+function zonaRilascio(x, y, da) {
+  let migliore = null, distanza = Infinity;
+  for (const z of destinazioni(da).keys()) {
+    let d;
+    if (z === 0) d = x >= TX - 40 ? 0 : Infinity;
+    else {
+      if (inAlto(z) !== (y < CY)) continue;
+      d = Math.abs(xPunto(z) - x);
+      if (d > PW * 1.3) continue;
+    }
+    if (d < distanza) { distanza = d; migliore = z; }
+  }
+  return migliore;
+}
+// Un solo gestore per mouse e dito: tocco breve = selezione/destinazione, trascinamento = drag & drop.
+const tavola = $('tavola');
+tavola.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  T.premuto = { cx: e.clientX, cy: e.clientY };
+  const g = S.g;
+  if (!g || g.turno !== 0 || g.fase !== 'muovi' || !T.legali || T.occupato) return;
+  const p = puntoSvg(e);
+  if (sulDadi(p.x, p.y)) return;
+  const z = zonaToccata(p.x, p.y);
+  if (z !== null && z !== 0 && sorgenti().has(z)) {
+    T.drag = { da: z, x: p.x, y: p.y, mosso: false };
+    try { tavola.setPointerCapture(e.pointerId); } catch (err) { /* niente */ }
+  }
+});
+tavola.addEventListener('pointermove', e => {
+  if (!T.drag) return;
+  const p = puntoSvg(e);
+  T.drag.x = p.x; T.drag.y = p.y;
+  if (!T.drag.mosso) {
+    if (Math.hypot(e.clientX - T.premuto.cx, e.clientY - T.premuto.cy) < 8) return;
+    T.drag.mosso = true;
+    T.sel = T.drag.da;
+    disegna();
+  } else {
+    const v = document.getElementById('volante');
+    if (v) v.setAttribute('transform', `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})`);
+  }
+});
+tavola.addEventListener('pointerup', e => {
+  const p = puntoSvg(e);
+  const drag = T.drag;
+  T.drag = null;
+  if (drag && drag.mosso) {
+    muoviVerso(drag.da, zonaRilascio(p.x, p.y, drag.da));
+    T.premuto = null;
+    return;
+  }
+  if (!T.premuto) return;
+  T.premuto = null;
+  const g = S.g;
+  if (g && !T.occupato && !T.esame) {
+    if (g.fase === 'revisione') { via(); return; }
+    if (g.turno === 0 && g.fase === 'preTiro') { tira(); return; }
+  }
+  if (sulDadi(p.x, p.y)) { toccaDadi(); return; }
+  tocca(zonaToccata(p.x, p.y));
+});
+tavola.addEventListener('pointercancel', () => { T.premuto = null; if (T.drag) { T.drag = null; disegna(); } });
+$('btnRivedi').addEventListener('click', rivediMossaBot);
+$('fineCorpo').addEventListener('click', e => {
+  const li = e.target.closest('li[data-k]');
+  if (!li) return;
+  $('dlgFine').close('esame');
+  apriEsame(T.rivedibili, +li.dataset.k);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+$('tutor').addEventListener('click', e => {
+  const nav = e.target.closest('button[data-esame]');
+  if (nav && T.esame) { apriEsame(T.esame.lista, T.esame.pos + +nav.dataset.esame); return; }
+  const tr = e.target.closest('tr[data-i]');
+  const { rev, attiva } = revAttiva();
+  if (!tr || !attiva || !rev) return;
+  T.anteprima = +tr.dataset.i;
+  const r = rev.righe[T.anteprima];
+  info(r.mia ? 'Sulla tavola: la tua mossa.' : `Sulla tavola: ${r.pos}ª ${r.mossa}${r.pos === 1 ? ' (la migliore)' : ''}.`);
+  disegna(); disegnaTutor();
+});
+$('azioni').addEventListener('click', e => {
+  const a = e.target.closest('button')?.dataset.a;
+  const azioni = { riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo };
+  if (azioni[a]) azioni[a]();
+});
+$('btnSuggerimento').addEventListener('click', suggerimento);
+$('btnImpostazioni').addEventListener('click', apriImpostazioni);
+
+// altezza dell'intestazione, per la tavola fissa durante la revisione sul telefono
+function misuraIntestazione() { document.documentElement.style.setProperty('--alt-header', document.querySelector('header').offsetHeight + 'px'); }
+window.addEventListener('resize', misuraIntestazione);
+misuraIntestazione();
+
+// ---------- avvio / ripresa ----------
+Motore.pronto.then(() => { T.motorePronto = true; disegnaInfo(); });
+function riprendi() {
+  const g = S.g;
+  disegnaTutor();
+  if (!g) { nuovaPartita(); return; }
+  switch (g.fase) {
+    case 'muovi': preparaMossa(); break;
+    case 'preTiro': iniziaTurno(); break;
+    case 'risposta': preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: accetti o passi?`); disegna(); break;
+    case 'revisione': messaggio('Guarda il giudizio del tutor, poi tocca la tavola per far giocare il bot.'); disegna(); break;
+    default: disegna(); messaggio('Partita finita.');
+  }
+}
+riprendi();
