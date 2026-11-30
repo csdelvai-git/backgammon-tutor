@@ -17,6 +17,7 @@
     <div class="sub" id="sottotitolo">Carico il motore…</div>
   </div>
   <div class="spazio"></div>
+  <button id="btnElo" class="testata" title="Il mio Elo: andamento e storico">Elo 1500</button>
   <button id="btnNuovoMatch" class="testata">Nuovo match</button>
   <button id="btnImpostazioni" aria-label="Impostazioni">⚙︎</button>
 </header>
@@ -109,6 +110,28 @@
 <script src="js/gnubg-parse.js"></script>
 <script src="js/spiega.js"></script>
 <script src="js/motore.js"></script>
+<dialog id="dlgElo">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Il mio Elo</h3>
+      <div id="eloCorpo"></div>
+      <label class="f" for="eloNome">Il tuo nome <span class="muted">(per il file esportato)</span></label>
+      <input id="eloNome" type="text" maxlength="40" autocomplete="nickname">
+      <div class="riga-appro" style="margin-top:12px">
+        <button type="button" class="ghost" id="eloEsporta">Esporta su file</button>
+        <button type="button" class="ghost" id="eloImporta">Importa da file</button>
+      </div>
+      <input type="file" id="eloFile" accept=".json,application/json" hidden>
+      <p class="nota" id="eloMsg" role="status" style="margin-top:8px"></p>
+      <p style="margin:4px 0 0"><button type="button" class="link" id="eloAzzera">Cancella lo storico</button></p>
+    </div>
+    <div class="piede">
+      <button value="ok" class="primary">Chiudi</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/elo.js"></script>
 <script src="js/app.js"></script>
 <script>
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

@@ -1177,6 +1177,41 @@ function valutaLivello(tasso) {
   const scala = [[2, 'soprannaturale'], [5, 'classe mondiale'], [8, 'esperto'], [12, 'avanzato'], [18, 'intermedio'], [26, 'dilettante'], [35, 'principiante'], [Infinity, 'molto debole']];
   return scala.find(([s]) => tasso < s)[1];
 }
+// Elo personale: a match finito (nel money a ogni partita) si registra il risultato, una volta sola.
+function eloFinePartita(g, valutate) {
+  if (typeof Elo === 'undefined') return '';
+  const m = S.match;
+  if (!g.eloContato) {
+    g.eloContato = true;
+    const mv = valutate.filter(v => v.tipo === 'mossa'), cv = valutate.filter(v => v.tipo !== 'mossa');
+    const somma = a => a.reduce((x, v) => x + v.errore, 0);
+    const e = { mosse: mv.length, errMosse: somma(mv), cubi: cv.length, errCubi: somma(cv) };
+    if (m.lunghezza) {
+      m.err = m.err || { mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 };
+      for (const k in e) m.err[k] += e[k];
+    }
+    if (!m.lunghezza || m.finito) {
+      const liv = LIVELLI[S.imp.livello];
+      const r = Elo.registra({ tipo: m.lunghezza ? 'match' : 'money', lunghezza: m.lunghezza || 1, livello: S.imp.livello, nomeLivello: liv.nome, avv: liv.rating,
+        punti: m.lunghezza ? m.punteggio.slice() : [g.vincitore === 0 ? g.punti : 0, g.vincitore === 1 ? g.punti : 0],
+        vinto: m.lunghezza ? m.punteggio[0] >= m.lunghezza : g.vincitore === 0, ...(m.lunghezza ? m.err : e) });
+      g.elo = { prima: r.prima, dopo: r.dopo, delta: r.delta, prob: r.prob };
+    }
+    salva();
+    aggiornaElo();
+  }
+  if (!g.elo) return m.lunghezza ? '<p class="muted">Il tuo Elo si aggiorna a fine match.</p>' : '';
+  const d = g.elo.delta;
+  return `<p class="riga-elo">Il tuo Elo: <b>${Math.round(g.elo.prima)} → ${Math.round(g.elo.dopo)}</b> <span class="${d >= 0 ? 'su' : 'giu'}">(${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')})</span>` +
+    ` <span class="muted">· contro ${esc(LIVELLI[S.imp.livello].nome)} (${LIVELLI[S.imp.livello].rating}) avevi il ${Math.round(g.elo.prob * 100)}% di probabilità di vincere${m.lunghezza ? '' : ' (money: ogni partita vale come un match a 1 punto)'}.</span>` +
+    ' <button type="button" class="link" data-elo="1">Il mio Elo</button></p>';
+}
+function aggiornaElo() {
+  const b = $('btnElo');
+  if (b && typeof Elo !== 'undefined') b.textContent = `Elo ${Math.round(Elo.attuale())}`;
+}
+document.addEventListener('elo-cambiato', aggiornaElo);
+
 function mostraFine() {
   if (REG) { Registra.mostraFine(); return; }
   const g = S.g;
@@ -1218,6 +1253,7 @@ function mostraFine() {
       return `<li${k >= 0 ? ` class="cliccabile" data-k="${k}"` : ''}><span class="etichetta ${gz.cls}">${gz.etichetta} ${num(-v.errore)}</span> ${cosa}</li>`;
     }).join('') + '</ul>' : '<p>Nessun errore significativo. Ottimo!</p>';
   } else if (S.imp.tutor) html += '<p class="muted">Nessuna decisione valutata in questa partita.</p>';
+  html += eloFinePartita(g, valutate);
   $('fineCorpo').innerHTML = html;
   T.rivedibili = rivedibili;
   $('btnAvanti').textContent = m.finito ? 'Nuovo match…' : 'Prossima partita';
@@ -1382,6 +1418,7 @@ tavola.addEventListener('pointercancel', () => { T.premuto = null; if (T.drag) {
 su('btnRivedi', 'click', rivediMossaBot);
 su('fineCorpo', 'click', e => {
   if (REG && Registra.clicRiepilogo(e)) return;
+  if (e.target.closest('[data-elo]')) { Elo.apri(); return; }
   const li = e.target.closest('li[data-k]');
   if (!li) return;
   $('dlgFine').close('esame');
@@ -1424,6 +1461,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && S.g.fase !== 'fine') chiudiEsame();
 });
 su('btnImpostazioni', 'click', apriImpostazioni);
+su('btnElo', 'click', () => Elo.apri());
+aggiornaElo();
 
 // altezza dell'intestazione, per la tavola fissa durante la revisione sul telefono
 function misuraIntestazione() { document.documentElement.style.setProperty('--alt-header', document.querySelector('header').offsetHeight + 'px'); }
