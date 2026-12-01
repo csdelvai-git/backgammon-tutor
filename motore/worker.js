@@ -1,5 +1,5 @@
 // Web Worker: carica GNU Backgammon (WebAssembly) e risponde alle richieste di analisi.
-// Messaggi in ingresso: { id, tipo: 'mosse' | 'cubo', xgid, ply } oppure { id, tipo: 'rollout', xgid, prove, tronca }
+// Messaggi in ingresso: { id, tipo: 'mosse' | 'cubo', xgid, ply } oppure { id, tipo: 'rollout', xgid, prove, tronca, cuboNorm }
 // Risposta: { id, ok, risultato | errore, ms }
 /* global Module, GnubgParse */
 let righeGnubg = [];
@@ -18,7 +18,18 @@ function comando(c) {
   return righeGnubg.filter(l => !l.startsWith('board:')).join('\n');
 }
 
+const tabelleMET = new Map();
+function tabellaMET(lunghezza) {
+  if (!tabelleMET.has(lunghezza)) {
+    const t = GnubgParse.tabellaMET(comando(`show matchequitytable ${lunghezza}`));
+    if (!t) throw new Error('Tabella delle equity del match non leggibile');
+    tabelleMET.set(lunghezza, t);
+  }
+  return tabelleMET.get(lunghezza);
+}
+
 // Rollout della posizione (chi è di turno deve ancora tirare): probabilità, equity e deviazioni standard.
+// eqCubo è l'equity cubeful normalizzata al cubo cuboNorm (di base quello dell'XGID), come nell'analisi del cubo.
 function rollout(msg) {
   const imp = `${msg.prove}/${msg.tronca}`;
   if (imp !== impRollout) {
@@ -33,7 +44,19 @@ function rollout(msg) {
   const m = testo.match(/RISULTATO_ROLLOUT ([^\n]+)/);
   if (!m) throw new Error('Rollout non riuscito');
   const v = m[1].trim().split(/\s+/).map(Number);
-  return { vince: v[0], vinceGammon: v[1], vinceBg: v[2], perdeGammon: v[3], perdeBg: v[4], eq: v[5], eqCubo: v[6], sdEqCubo: v[13], sdVince: v[7], prove: v[14] };
+  // XGID come lo scrive Regole.xgid: cubo (log2), ..., punteggio di chi è di turno, dell'avversario, regole, lunghezza
+  const f = msg.xgid.replace(/^XGID=/, '').split(':');
+  const cubo = 2 ** +f[1], lunghezza = +f[8], norm = msg.cuboNorm || cubo;
+  let eqCubo, sdEqCubo;
+  if (lunghezza > 0) {
+    // nel match gnubg restituisce la probabilità di vincere il match: va convertita
+    const s = GnubgParse.scalaMatch(tabellaMET(lunghezza), lunghezza - +f[5], lunghezza - +f[6], norm, +f[7] === 1);
+    eqCubo = s.eq(v[6]); sdEqCubo = s.sd(v[13]);
+  } else {
+    // in money l'equity è normalizzata al cubo della posizione
+    eqCubo = v[6] * cubo / norm; sdEqCubo = v[13] * cubo / norm;
+  }
+  return { vince: v[0], vinceGammon: v[1], vinceBg: v[2], perdeGammon: v[3], perdeBg: v[4], eq: v[5], eqCubo, sdEqCubo, sdVince: v[7], prove: v[14] };
 }
 
 function esegui(msg) {

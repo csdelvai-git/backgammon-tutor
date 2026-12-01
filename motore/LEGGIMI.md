@@ -35,3 +35,9 @@ poi copia `build/gnubg.js`, `build/gnubg.wasm` e `build/gnubg.data` in questa ca
 `worker.js` carica il motore in un Web Worker e gli passa comandi testuali di gnubg:
 `set xgid XGID=…` per impostare la posizione, poi `hint 9999` (tutte le mosse con la loro equity)
 oppure `hint` senza dadi (analisi del cubo). L'output viene letto da `../js/gnubg-parse.js`.
+
+Per i rollout `worker.js` usa il comando `rollout` e legge la riga `RISULTATO_ROLLOUT` (vedi sopra).
+Attenzione: nel match gnubg restituisce l'equity cubeful come probabilità di vincere il match (MWC), non come equity.
+Il worker la riporta a equity normalizzata come fa gnubg (`mwc2eq`), con la tabella letta da `show matchequitytable N`
+(`GnubgParse.tabellaMET` e `GnubgParse.scalaMatch` in `../js/gnubg-parse.js`). In money invece l'equity è già
+normalizzata al cubo della posizione. Con `cuboNorm` si chiede l'equity riportata a un altro cubo (per il «raddoppia, accetta»).

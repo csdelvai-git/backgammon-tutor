@@ -49,7 +49,8 @@ const Motore = (() => {
   function cuboXgid(xgid, ply) { return chiedi('cubo', xgid, ply); }
 
   // Rollout della posizione (chi è di turno deve ancora tirare). Lungo: secondi o minuti.
-  function rollout(xgid, prove = 144, tronca = 10) { return chiedi('rollout', xgid, 0, { prove, tronca }); }
+  // cuboNorm: valore del cubo a cui riportare l'equity (di base quello della posizione).
+  function rollout(xgid, prove = 144, tronca = 10, cuboNorm = 0) { return chiedi('rollout', xgid, 0, { prove, tronca, cuboNorm }); }
 
   // Interrompe tutto (anche un rollout in corso) riavviando il motore.
   function annulla() {

@@ -662,9 +662,9 @@ async function cuboRollout(v) {
   disegnaTutor();
   const nd = await Motore.rollout(xg, ROLLOUT.prove, ROLLOUT.tronca);
   T.approfondimento.fatti++; disegnaTutor();
-  // raddoppio accettato: cubo doppio in mano all'avversario; l'equity va riportata alla scala del cubo attuale (×2)
-  const dt = await Motore.rollout(R.xgid(v.bPrima, p, { ...ctx, cubo: ctx.cubo * 2, proprietario: 1 - p }), ROLLOUT.prove, ROLLOUT.tronca);
-  const c = { nd: nd.eqCubo, dt: 2 * dt.eqCubo, dp: v.c ? v.c.dp : 1, sdNd: nd.sdEqCubo, sdDt: 2 * dt.sdEqCubo,
+  // raddoppio accettato: cubo doppio in mano all'avversario, equity riportata alla scala del cubo attuale
+  const dt = await Motore.rollout(R.xgid(v.bPrima, p, { ...ctx, cubo: ctx.cubo * 2, proprietario: 1 - p }), ROLLOUT.prove, ROLLOUT.tronca, ctx.cubo);
+  const c = { nd: nd.eqCubo, dt: dt.eqCubo, dp: v.c ? v.c.dp : 1, sdNd: nd.sdEqCubo, sdDt: dt.sdEqCubo,
     prob: { vince: nd.vince, vinceGammon: nd.vinceGammon, perde: 1 - nd.vince, perdeGammon: nd.perdeGammon } };
   c.raddoppiare = Math.min(c.dt, c.dp) > c.nd;
   c.accettare = c.dt <= c.dp;

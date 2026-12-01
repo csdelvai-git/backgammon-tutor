@@ -57,7 +57,45 @@
     return `Non raddoppiare (l'avversario ${c.accettare ? 'accetterebbe' : 'passerebbe'})`;
   }
 
-  const api = { mosse, cubo, descriviCubo };
+  // Tabella delle equity del match da "show matchequitytable N" (valori in percentuale, colonne a blocchi).
+  // pre[i][j]: probabilità di vincere il match di chi è a i+1 punti dalla fine contro chi è a j+1;
+  // pc[k]: probabilità di chi è a k+1 punti dopo il Crawford, contro l'avversario a 1 punto.
+  function tabellaMET(testo) {
+    const t = { pre: [], pc: [] };
+    let sezione = null, colonne = [];
+    for (const l of testo.split('\n')) {
+      if (/^Pre-Crawford/.test(l)) { sezione = 'pre'; continue; }
+      if (/^Post-Crawford table for player 0/.test(l)) { sezione = 'pc'; continue; }
+      if (/^Post-Crawford/.test(l)) { sezione = null; continue; }
+      if (!sezione) continue;
+      if (/^\s+(\d+-away\s*)+$/.test(l)) { colonne = l.trim().split(/\s+/).map(c => parseInt(c, 10) - 1); continue; }
+      const m = l.match(/^\s*(\d+)-away\s+(.+)$/);
+      if (!m) continue;
+      const valori = m[2].trim().split(/\s+/).map(v => +v / 100);
+      if (sezione === 'pc') { valori.forEach((v, k) => { t.pc[colonne[k]] = v; }); continue; }
+      const riga = (t.pre[+m[1] - 1] = t.pre[+m[1] - 1] || []);
+      valori.forEach((v, k) => { riga[colonne[k]] = v; });
+    }
+    return t.pre.length ? t : null;
+  }
+
+  // Nel match gnubg dà l'equity "cubeful" dei rollout come probabilità di vincere il match (MWC).
+  // La riporta a equity normalizzata come fa gnubg (mwc2eq/getME): -1 = perdere n punti, +1 = vincerli.
+  // a, o: punti che mancano a chi è di turno e all'avversario; postCrawford: Crawford o qualcuno a 1 punto.
+  function mwcDopo(t, a, o, n, vince, postCrawford) {
+    if (vince) a -= n; else o -= n;
+    if (a <= 0) return 1;
+    if (o <= 0) return 0;
+    if (postCrawford) return a === 1 ? 1 - t.pc[o - 1] : t.pc[a - 1];
+    return t.pre[a - 1][o - 1];
+  }
+  function scalaMatch(t, a, o, n, crawford) {
+    const pc = crawford || a === 1 || o === 1;
+    const vinci = mwcDopo(t, a, o, n, true, pc), perdi = mwcDopo(t, a, o, n, false, pc);
+    return { eq: mwc => 2 * (mwc - perdi) / (vinci - perdi) - 1, sd: sd => 2 * sd / (vinci - perdi) };
+  }
+
+  const api = { mosse, cubo, descriviCubo, tabellaMET, scalaMatch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GnubgParse = api;
 })(typeof self !== 'undefined' ? self : this);
