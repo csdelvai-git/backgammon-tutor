@@ -33,7 +33,7 @@ const Elo = (() => {
   const attuale = () => { const s = calcola(); return s.length ? s[s.length - 1].dopo : INIZIO; };
   const esperienza = () => { const s = calcola(); return s.length ? s[s.length - 1].esperienza : 0; };
 
-  // v: { tipo: 'match'|'money', lunghezza, livello, nomeLivello, avv, punti: [tu, bot], vinto, mosse, errMosse, cubi, errCubi }
+  // v: { tipo: 'match'|'money', lunghezza, livello, nomeLivello, avv, punti: [tu, bot], vinto, mosse, errMosse, cubi, errCubi, auto? } (auto: decisioni prese dal pilota automatico)
   function registra(v) {
     const voce = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), data: new Date().toISOString(), ...v };
     D.voci.push(voce);

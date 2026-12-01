@@ -20,6 +20,7 @@ const LIVELLI = {
   medium: { nome: 'Medium', ply: 0, rumore: 0.1, rating: 1660 },
   poor: { nome: 'Poor', ply: 0, rumore: 0.15, rating: 1450 },
 };
+const LIV_AUTO = LIVELLI.extreme; // pilota automatico («Finisci in automatico»): gioca al posto tuo
 const PLY_TUTOR = 2;
 const conPausa = () => S.imp.tutor && S.imp.pausa !== false; // aspetta il tuo "via" prima della mossa del bot
 const SALVA = REG ? 'bg-registra-v1' : 'bg-gioca-v1';
@@ -102,21 +103,22 @@ function preparaMossa() {
   T.legali = R.mosseLegali(g.b, g.turno, g.dadi[0], g.dadi[1]);
   T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null; T.mostra = null;
   if (T.legali.lunghezza === 0) {
-    g.storia.push({ giocatore: g.turno, tipo: 'mossa', dadi: g.dadi.slice(), notazione: 'nessuna mossa', bPrima: R.clona(g.b), passi: [], scelte: 0, cuboVal: g.cubo, prop: g.proprietario });
+    g.storia.push({ giocatore: g.turno, tipo: 'mossa', dadi: g.dadi.slice(), notazione: 'nessuna mossa', bPrima: R.clona(g.b), passi: [], scelte: 0, cuboVal: g.cubo, prop: g.proprietario, ...(g.auto && !REG && g.turno === 0 ? { auto: true } : {}) });
     if (g.turno === 1 || REG) g.ultima = { giocatore: g.turno, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
     messaggio(REG ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: nessuna mossa possibile.` : g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
     disegna(); salva();
     dopo(1700, passaTurno);
     return;
   }
-  if (umano(g.turno)) {
+  if (umano(g.turno) && !(g.auto && !REG)) {
     if ((S.imp.tutor || REG) && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, g.turno, g.dadi, contesto(), PLY_TUTOR));
     T.ordine = [Math.max(...g.dadi), Math.min(...g.dadi)];
     messaggioMossa();
     disegna(); salva();
   } else {
+    T.occupato = true; // muove il motore (il bot, o il pilota automatico al posto tuo)
     disegna(); salva();
-    mossaBot();
+    mossaMotore(g.turno);
   }
 }
 
@@ -131,6 +133,7 @@ async function iniziaTurno() {
   const g = S.g;
   salva();
   if (REG) { Registra.inizioTurno(); return; }
+  if (g.turno === 0 && g.auto) { turnoAuto(); return; }
   if (g.turno === 0) {
     if (puoRaddoppiare(0)) {
       T.analisiCubo = S.imp.tutor ? sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR)) : null;
@@ -213,20 +216,22 @@ function dopoMossa(p) {
   passaTurno();
 }
 
-async function mossaBot() {
+// Mossa scelta dal motore: quella del bot (p = 1, al suo livello) o del pilota automatico (p = 0, livello Extreme).
+async function mossaMotore(p) {
   const g = S.g;
-  const liv = LIVELLI[S.imp.livello];
+  const auto = p === 0;
+  const liv = auto ? LIV_AUTO : LIVELLI[S.imp.livello];
   const dadi = g.dadi.slice();
   const legali = T.legali;
   T.occupato = true;
-  messaggio(`Il bot ha tirato ${dt(dadi)}…`);
+  messaggio(auto ? `Pilota automatico: hai tirato ${dt(dadi)}…` : `Il bot ha tirato ${dt(dadi)}…`);
   disegna();
   let scelta = legali.mosse.length === 1 ? legali.mosse[0] : null;
-  const xgid = R.xgid(g.b, 1, { ...contesto(), dadi });
+  const xgid = R.xgid(g.b, p, { ...contesto(), dadi });
   let lista = null;
   if (!scelta) {
     try {
-      lista = await Motore.mosse(g.b, 1, dadi, contesto(), liv.ply);
+      lista = await Motore.mosse(g.b, p, dadi, contesto(), liv.ply);
       let migliore = null, val = -Infinity;
       for (const m of lista) {
         if (!m.chiave) continue;
@@ -244,16 +249,17 @@ async function mossaBot() {
   for (let i = 0; i < scelta.passi.length; i++) {
     if (S.g !== g) return;
     const s = scelta.passi[i];
-    R.applica(b, 1, s.da, s.a);
+    R.applica(b, p, s.da, s.a);
     T.mostra = b;
-    g.ultima = { giocatore: 1, passi: scelta.passi.slice(0, i + 1), dadi, bPrima };
+    g.ultima = { giocatore: p, passi: scelta.passi.slice(0, i + 1), dadi, bPrima, auto };
     disegna();
     await attendi(PAUSA_BOT);
     b = R.clona(b);
   }
   if (S.g !== g) return;
   const notazione = R.notazione(scelta.passi);
-  const voce = { giocatore: 1, tipo: 'mossa', dadi, notazione, bPrima, passi: scelta.passi, scelte: legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario, xgid };
+  const voce = { giocatore: p, tipo: 'mossa', dadi, notazione, bPrima, passi: scelta.passi, scelte: legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario, xgid };
+  if (auto) voce.auto = true; // giocata dal pilota: rivedibile, ma non conta tra i tuoi errori
   // la classifica del motore resta con la mossa: nel riesame si vedono le alternative del bot
   const iMia = lista ? lista.findIndex(m => m.chiave === scelta.chiave) : -1;
   if (iMia >= 0) {
@@ -262,9 +268,66 @@ async function mossaBot() {
   }
   g.storia.push(voce);
   g.b = scelta.b; T.mostra = null; T.occupato = false;
-  g.ultima = { giocatore: 1, passi: scelta.passi, dadi, bPrima };
-  info(`Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato).`);
-  dopoMossa(1);
+  g.ultima = { giocatore: p, passi: scelta.passi, dadi, bPrima, auto };
+  info(auto ? `Pilota automatico: ${dt(dadi)} ${notazione}.` : `Il bot ha giocato ${dt(dadi)}: ${notazione} (dal suo lato).`);
+  dopoMossa(p);
+}
+const mossaBot = () => mossaMotore(1);
+
+// ---------- pilota automatico: finisce la partita al posto tuo (mosse e cubo), al livello Extreme ----------
+const MSG_AUTO = 'Pilota automatico (Extreme): gioca al posto tuo fino alla fine della partita.';
+async function turnoAuto() {
+  const g = S.g;
+  T.occupato = true;
+  messaggio(MSG_AUTO);
+  disegna();
+  let raddoppio = false;
+  if (puoRaddoppiare(0)) {
+    try { const c = await Motore.cubo(g.b, 0, contesto(), LIV_AUTO.ply); raddoppio = !!(c && c.raddoppiare); } catch (e) { console.error(e); }
+  }
+  await attendi(PAUSA_BOT);
+  if (S.g !== g) return;
+  T.occupato = false;
+  if (!g.auto) { iniziaTurno(); return; } // fermato nel frattempo: decidi tu
+  if (raddoppio) raddoppia(); else tira();
+}
+async function rispostaAuto() {
+  const g = S.g;
+  T.occupato = true;
+  messaggio(`Il bot raddoppia a ${g.cubo * 2}: decide il pilota automatico…`);
+  disegna();
+  let accetta = true;
+  try { const c = await Motore.cubo(g.b, 1, contesto(), LIV_AUTO.ply); if (c) accetta = c.accettare; } catch (e) { console.error(e); }
+  await attendi(PAUSA_BOT);
+  if (S.g !== g) return;
+  T.occupato = false;
+  if (!g.auto) { preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`); disegna(); return; }
+  rispondi(accetta);
+}
+function avviaAuto() {
+  const g = S.g;
+  if (!g || REG || g.auto || g.fase === 'fine' || (T.occupato && g.turno === 0)) return;
+  if (T.esame) chiudiEsame();
+  g.auto = true;
+  // la decisione in sospeso passa al pilota: il tutor non la giudica
+  T.analisi = null; T.analisiCubo = null; T.analisiRisposta = null;
+  T.passi = []; T.gruppi = []; T.sel = null; T.anteprima = null;
+  nascondiSuggerimento();
+  salva();
+  messaggio(MSG_AUTO);
+  if (g.fase === 'risposta') rispostaAuto();
+  else if (g.fase === 'revisione') via();
+  else if (g.turno === 0 && g.fase === 'preTiro') turnoAuto();
+  else if (g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza) mossaMotore(0);
+  disegna(); // se tocca al bot, il pilota parte al tuo prossimo turno
+}
+function fermaAuto() {
+  const g = S.g;
+  if (!g || !g.auto) return;
+  g.auto = false;
+  salva();
+  messaggio(T.occupato ? 'Pilota automatico fermato: finisce questa mossa, poi decidi tu.' : 'Pilota automatico fermato: decidi tu.');
+  disegna();
 }
 
 // Rianima l'ultima mossa del bot, partendo dalla posizione prima della mossa.
@@ -308,8 +371,8 @@ async function raddoppia() {
   const nuovo = g.cubo * 2;
   if (T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 0, contesto()) }, T.analisiCubo, true);
   T.analisiCubo = null;
-  g.storia.push({ giocatore: 0, tipo: 'raddoppio', cubo: nuovo });
-  messaggio(`Raddoppi a ${nuovo}: il bot ci pensa…`);
+  g.storia.push({ giocatore: 0, tipo: 'raddoppio', cubo: nuovo, ...(g.auto ? { auto: true } : {}) });
+  messaggio(`${g.auto ? 'Il pilota automatico raddoppia' : 'Raddoppi'} a ${nuovo}: il bot ci pensa…`);
   nascondiSuggerimento();
   disegna();
   const liv = LIVELLI[S.imp.livello];
@@ -336,6 +399,7 @@ function botRaddoppia(c) {
   const g = S.g;
   g.fase = 'risposta';
   g.storia.push({ giocatore: 1, tipo: 'raddoppio', cubo: g.cubo * 2 });
+  if (g.auto) { salva(); rispostaAuto(); return; }
   preparaRisposta(c);
   messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`);
   disegna(); salva();
@@ -350,13 +414,15 @@ function rispondi(accetta) {
   const g = S.g;
   if (!g || g.fase !== 'risposta') return;
   const voce = { giocatore: 0, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 1, contesto()) };
+  if (g.auto) voce.auto = true;
   g.storia.push(voce);
-  if (T.analisiRisposta) valutaRisposta(voce, T.analisiRisposta, accetta);
+  if (T.analisiRisposta && !g.auto) valutaRisposta(voce, T.analisiRisposta, accetta);
   T.analisiRisposta = null;
   nascondiSuggerimento();
-  if (!accetta) { info('Hai passato il raddoppio del bot.'); fineGioco(1, 1, 'passa'); return; }
+  const chi = g.auto ? 'Il pilota automatico ha' : 'Hai';
+  if (!accetta) { info(`${chi} passato il raddoppio del bot.`); fineGioco(1, 1, 'passa'); return; }
   g.cubo *= 2; g.proprietario = 0;
-  info(`Hai accettato: il cubo è a ${g.cubo}.`);
+  info(`${chi} accettato: il cubo è a ${g.cubo}.`);
   g.dadi = [dado(), dado()];
   g.fase = 'muovi';
   preparaMossa();
@@ -559,7 +625,7 @@ function disegnaEsame() {
     testo = `<b>Cubo</b> · ${chi} ${v.decisione === 'raddoppio' ? 'raddoppiato' : 'tirato senza raddoppiare'}. Giusto: <b>${esc(v.corretta || '?')}</b>.`;
     dettaglio = tabellaCubo(v.c, false, v.giocatore);
   }
-  box.innerHTML = `<div class="esame-testa"><b>${REG ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Bot' : 'Tu'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
+  box.innerHTML = `<div class="esame-testa"><b>${REG ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Bot' : v.auto ? 'Tu · 🤖 automatico' : 'Tu'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
     `<span class="spazio"></span><button class="ghost" data-esame="-1"${pos ? '' : ' disabled'}>◀</button><button class="ghost" data-esame="1"${pos < lista.length - 1 ? '' : ' disabled'}>▶</button></div>` +
     `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}${pannelloApprofondisci(v)}</div>`;
 }
@@ -723,14 +789,14 @@ function righeStoria() {
   const out = [];
   g.storia.forEach((v, i) => {
     let testo;
-    if (v.tipo === 'mossa') testo = `${dt(v.dadi)}: ${v.notazione}`;
+    if (v.tipo === 'mossa') testo = `${v.auto ? '🤖 ' : ''}${dt(v.dadi)}: ${v.notazione}`;
     else if (v.tipo === 'cubo' && v.decisione === 'raddoppio') testo = `raddoppia a ${(v.cuboVal || 1) * 2}`;
     else if (v.tipo === 'cubo') { if (typeof v.errore !== 'number' || v.irrilevante || !giudizi) return; testo = 'tira senza raddoppiare'; }
     else if (v.tipo === 'raddoppio') {
       const prec = g.storia[i - 1];
       if (prec && prec.tipo === 'cubo' && prec.decisione === 'raddoppio' && prec.giocatore === v.giocatore) return; // già in lista
-      testo = `raddoppia a ${v.cubo}`;
-    } else if (v.tipo === 'risposta') testo = v.decisione === 'accetta' ? 'accetta' : 'passa';
+      testo = `${v.auto ? '🤖 ' : ''}raddoppia a ${v.cubo}`;
+    } else if (v.tipo === 'risposta') testo = (v.auto ? '🤖 ' : '') + (v.decisione === 'accetta' ? 'accetta' : 'passa');
     else return;
     const rivedibile = !!(v.bPrima && (v.tipo === 'mossa' || v.c));
     let segno = null;
@@ -1014,7 +1080,7 @@ function disegna() {
   const u = ant ? { giocatore: ant.p || 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
   // la mossa dell'avversario resta sulla tavola finché chi è di turno non ha tirato i dadi (o mentre la si rivede)
   const tirato = umano(g.turno) && g.fase === 'muovi' && u && u.giocatore !== g.turno && !ant && !T.ultimaVis;
-  const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || ant || REG) ? mossaSvg(u) : ['', ''];
+  const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || u.auto || ant || REG) ? mossaSvg(u) : ['', ''];
   const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];
   // telaio, panno, vassoio
@@ -1073,7 +1139,7 @@ function disegna() {
   if (g.dadi && g.fase !== 'fine') {
     const cx = g.turno === 0 ? RX + 3 * PW : LX + 3 * PW;
     const usati = T.passi.map(s => s.dado);
-    const mie = umano(g.turno) && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
+    const mie = umano(g.turno) && !(g.auto && !REG) && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
     const [d1, d2] = mie && T.ordine ? T.ordine : g.dadi;
     if (mie && mossaCompleta()) {
       o.push(`<rect x="${cx - 64}" y="${CY - 32}" width="128" height="64" rx="12" fill="${COL.verde}" fill-opacity=".18" stroke="${COL.verde}" stroke-width="4"/>`);
@@ -1148,6 +1214,7 @@ function disegnaAzioni() {
   if (!g) btn('Nuova partita', 'nuova', 'primary');
   else if (T.esame && g.fase !== 'fine') btn('◀ Torna alla partita', 'torna', 'primary');
   else if (g.fase === 'fine') { btn(T.esame ? '◀ Riepilogo' : 'Riepilogo', 'riepilogo', 'ghost'); btn(S.match.finito ? 'Nuovo match…' : 'Prossima partita', 'avanti', 'primary'); }
+  else if (g.auto) btn('■ Fermati: gioco io', 'ferma', 'primary');
   else if (g.fase === 'risposta' && g.turno === 1) { btn('Passa', 'passa', 'ghost'); btn('Accetta', 'accetta', 'primary'); }
   else if (g.fase === 'revisione') btn('▶ Gioca il bot', 'via', 'primary');
   else if (g.turno === 0 && g.fase === 'preTiro' && puoRaddoppiare(0)) { btn(`Raddoppia a ${g.cubo * 2}`, 'raddoppia', 'ghost', T.occupato); btn('Tira i dadi', 'tira', 'primary', T.occupato); }
@@ -1157,11 +1224,15 @@ function disegnaAzioni() {
     btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || T.occupato);
   } else btn(g.turno === 1 ? 'Gioca il bot…' : 'Attendi…', 'niente', 'ghost', true);
   box.innerHTML = bottoni.join('');
-  const decidoIo = g && ((g.turno === 0 && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(0)))) || g.fase === 'risposta');
+  const decidoIo = g && !g.auto && ((g.turno === 0 && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(0)))) || g.fase === 'risposta');
   if ($('btnSuggerimento')) $('btnSuggerimento').disabled = !decidoIo || T.occupato;
+  if ($('btnAuto')) {
+    $('btnAuto').hidden = !g || g.auto || g.fase === 'fine' || !!T.esame;
+    $('btnAuto').disabled = T.occupato && g && g.turno === 0;
+  }
   const u = g && g.ultima;
   if (!$('btnRivedi')) return;
-  $('btnRivedi').hidden = !!T.esame || !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
+  $('btnRivedi').hidden = !!T.esame || !!(g && g.auto) || !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
   $('btnRivedi').disabled = T.occupato;
 }
 
@@ -1178,7 +1249,7 @@ function valutaLivello(tasso) {
   return scala.find(([s]) => tasso < s)[1];
 }
 // Elo personale: a match finito (nel money a ogni partita) si registra il risultato, una volta sola.
-function eloFinePartita(g, valutate) {
+function eloFinePartita(g, valutate, automatiche = 0) {
   if (typeof Elo === 'undefined') return '';
   const m = S.match;
   if (!g.eloContato) {
@@ -1189,12 +1260,14 @@ function eloFinePartita(g, valutate) {
     if (m.lunghezza) {
       m.err = m.err || { mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 };
       for (const k in e) m.err[k] += e[k];
+      m.auto = (m.auto || 0) + automatiche;
     }
     if (!m.lunghezza || m.finito) {
       const liv = LIVELLI[S.imp.livello];
       const r = Elo.registra({ tipo: m.lunghezza ? 'match' : 'money', lunghezza: m.lunghezza || 1, livello: S.imp.livello, nomeLivello: liv.nome, avv: liv.rating,
         punti: m.lunghezza ? m.punteggio.slice() : [g.vincitore === 0 ? g.punti : 0, g.vincitore === 1 ? g.punti : 0],
-        vinto: m.lunghezza ? m.punteggio[0] >= m.lunghezza : g.vincitore === 0, ...(m.lunghezza ? m.err : e) });
+        vinto: m.lunghezza ? m.punteggio[0] >= m.lunghezza : g.vincitore === 0, ...(m.lunghezza ? m.err : e),
+        ...((m.lunghezza ? m.auto : automatiche) ? { auto: m.lunghezza ? m.auto : automatiche } : {}) });
       g.elo = { prima: r.prima, dopo: r.dopo, delta: r.delta, prob: r.prob };
     }
     salva();
@@ -1218,7 +1291,9 @@ function mostraFine() {
   if (!g || g.fase !== 'fine') return;
   const vinto = g.vincitore === 0;
   const tipo = g.modo === 'passa' ? (vinto ? 'il bot ha passato il raddoppio' : 'hai passato il raddoppio') : ['', 'partita semplice', 'gammon', 'backgammon'][g.valore];
-  const valutate = g.storia.filter(v => v.giocatore === 0 && typeof v.errore === 'number');
+  // le decisioni del pilota automatico non sono tue: non contano negli errori né nel rating
+  const valutate = g.storia.filter(v => v.giocatore === 0 && typeof v.errore === 'number' && !v.auto);
+  const automatiche = g.storia.filter(v => v.auto && ((v.tipo === 'mossa' && v.scelte > 0) || v.tipo === 'raddoppio' || v.tipo === 'risposta')).length;
   const totale = valutate.reduce((s, v) => s + v.errore, 0);
   const errori = valutate.filter(v => v.errore >= 0.04).sort((a, b) => b.errore - a.errore);
   const m = S.match;
@@ -1253,7 +1328,8 @@ function mostraFine() {
       return `<li${k >= 0 ? ` class="cliccabile" data-k="${k}"` : ''}><span class="etichetta ${gz.cls}">${gz.etichetta} ${num(-v.errore)}</span> ${cosa}</li>`;
     }).join('') + '</ul>' : '<p>Nessun errore significativo. Ottimo!</p>';
   } else if (S.imp.tutor) html += '<p class="muted">Nessuna decisione valutata in questa partita.</p>';
-  html += eloFinePartita(g, valutate);
+  if (automatiche) html += `<p class="muted">🤖 Il pilota automatico ha preso ${automatiche === 1 ? 'una decisione' : `${automatiche} decisioni`} al posto tuo: non sono contate negli errori né nel rating stimato.</p>`;
+  html += eloFinePartita(g, valutate, automatiche);
   $('fineCorpo').innerHTML = html;
   T.rivedibili = rivedibili;
   $('btnAvanti').textContent = m.finito ? 'Nuovo match…' : 'Prossima partita';
@@ -1406,6 +1482,7 @@ tavola.addEventListener('pointerup', e => {
   T.premuto = null;
   const g = S.g;
   if (T.esame) return; // si sta guardando il passato: la tavola non risponde
+  if (g && g.auto && !REG) return; // gioca il pilota automatico: la tavola non risponde
   if (g && !T.occupato && sulCuboOfferto(p.x, p.y)) { if (REG) Registra.comandi.accettaR(); else rispondi(true); return; }
   if (g && !T.occupato && !T.esame && !REG) {
     if (g.fase === 'revisione') { via(); return; }
@@ -1443,11 +1520,12 @@ su('tutor', 'click', e => {
 });
 su('azioni', 'click', e => {
   const a = e.target.closest('button')?.dataset.a;
-  const azioni = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo };
+  const azioni = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo, ferma: fermaAuto };
   const f = (REG && Registra.comandi[a]) || azioni[a];
   if (f) f();
 });
 su('btnSuggerimento', 'click', suggerimento);
+su('btnAuto', 'click', avviaAuto);
 su('storia', 'click', e => {
   const li = e.target.closest('li[data-i]');
   if (!li || !S.g) return;
@@ -1479,7 +1557,7 @@ function riprendi() {
   switch (g.fase) {
     case 'muovi': preparaMossa(); break;
     case 'preTiro': iniziaTurno(); break;
-    case 'risposta': preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`); disegna(); break;
+    case 'risposta': if (g.auto) { rispostaAuto(); break; } preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`); disegna(); break;
     case 'revisione': messaggio('Guarda il giudizio del tutor, poi tocca la tavola per far giocare il bot.'); disegna(); break;
     default: disegna(); messaggio('Partita finita.');
   }
