@@ -1,6 +1,6 @@
 // Prova delle spiegazioni: per alcune posizioni chiede a gnubg la classifica delle mosse
 // e stampa il "perché" della migliore rispetto a un'altra, con i tempi di calcolo.
-// Uso: node gioca/test/spiega-prova.js
+// Uso: node test/spiega-prova.js
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');

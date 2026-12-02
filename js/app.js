@@ -10,7 +10,7 @@ const umano = p => REG || p === 0;
 const R = Regole;
 // Livelli dell'avversario. rumore = disturbo casuale sull'equity delle mosse (e del cubo):
 // più è alto, più spesso il bot sceglie una mossa peggiore. Il rating è stimato con
-// gioca/test/taratura-livelli.js (errori misurati contro gnubg 3-ply, formula di rating di gnubg).
+// test/taratura-livelli.js (errori misurati contro gnubg 3-ply, formula di rating di gnubg).
 // Taratura del 2026-11-29 (275 posizioni, riferimento 3-ply): errore medio per mossa
 // Extreme 0,6 · Top 5,2 · Good 14,8 · Medium 30,7 · Poor 47,5 mEMG.
 const LIVELLI = {

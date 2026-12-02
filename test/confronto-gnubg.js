@@ -1,5 +1,5 @@
 // Verifica le regole (mosse legali, XGID, notazione) confrontandole con gnubg su partite casuali.
-// Uso: node gioca/test/confronto-gnubg.js [numero partite]
+// Uso: node test/confronto-gnubg.js [numero partite]
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');

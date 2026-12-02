@@ -5,7 +5,7 @@ Il codice sorgente viene dal progetto [gnubg-web](https://github.com/hwatheod/gn
 (commit `95d0ffcbaa3f891571c28af5ba57ec831c6ee000`), che contiene i sorgenti di
 [GNU Backgammon](https://www.gnu.org/software/gnubg/) e di glib.
 
-GNU Backgammon è software libero distribuito con licenza **GNU GPL v3** (testo completo in `COPYING`).
+GNU Backgammon è software libero distribuito con licenza **GNU GPL v3** (testo completo in `COPYING`, nella cartella principale).
 Per questo anche Backgammon Tutor, che lo incorpora, è distribuito con la stessa licenza.
 
 `gnubg.data` contiene le reti neurali (`gnubg.wd`), il database di uscita a un lato (`gnubg_os0.bd`)

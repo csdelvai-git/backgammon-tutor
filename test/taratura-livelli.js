@@ -2,7 +2,7 @@
 // di ogni livello e lo converte in un rating stile FIBS con la formula usata da gnubg
 // (Kees van den Doel): rating = 2050 − (8798 + 25526/N)·EPM − (863 − 519/N)·EPC, con N = 7.
 // Riferimento: gnubg a 3-ply per le mosse, 2-ply per il cubo.
-// Uso: node gioca/test/taratura-livelli.js [numero posizioni]
+// Uso: node test/taratura-livelli.js [numero posizioni]
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
