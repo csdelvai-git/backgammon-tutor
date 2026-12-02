@@ -27,4 +27,4 @@ Distribuito con licenza GNU GPL v3, come GNU Backgammon che incorpora: testo in 
 - Prova delle spiegazioni su posizioni note: `node test/spiega-prova.js`.
 - Taratura dei livelli (qualche minuto): `node test/taratura-livelli.js 250`.
 - `registra.html` si apre dal registro delle giornate (`/backgammon/`, repo a parte) e ne legge e aggiorna i dati nello stesso `localStorage`. Funziona perché i due siti hanno la stessa origine, `csdelvai-git.github.io`: non dare a uno solo dei due un dominio personalizzato. Per lo stesso motivo il service worker tocca solo le cache che iniziano con `tutor-`.
-- Fino al 2026-12 il Tutor stava in `csdelvai-git.github.io/backgammon/gioca/`, dove ora restano solo reindirizzamenti; la storia dei commit precedenti viene da quella cartella.
+- Fino al 2026-12-03 il Tutor stava in `csdelvai-git.github.io/backgammon/gioca/` (ora tolto, dà 404); la storia dei commit precedenti viene da quella cartella.
