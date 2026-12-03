@@ -163,5 +163,5 @@ const Elo = (() => {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', collega); else collega();
 
-  return { registra, attuale, esperienza, calcola, apri, importa, esporta, probVittoria };
+  return { registra, attuale, esperienza, calcola, apri, importa, esporta, probVittoria, nome: () => D.nome || '' };
 })();

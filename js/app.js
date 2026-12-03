@@ -3,9 +3,15 @@
 // Backgammon contro gnubg, con tutor. Giocatore 0 = tu (pedine chiare, in basso), 1 = bot.
 // In modalità "registra" (registra.html) i due giocatori sono persone: si registra una partita dal vivo
 // e la si analizza; la logica specifica sta in registra.js, qui ci sono gli agganci.
+// In index.html si può giocare anche «Due persone» (S.imp.avversario = 'umano'): entrambi i lati li muove
+// chi usa l'app (da solo o con un amico); gnubg analizza tutto e a fine partita giudica entrambi.
 const MODO = document.body.dataset.modo || 'gioco';
 const REG = MODO === 'registra';
-const umano = p => REG || p === 0;
+const persone = () => !REG && S.imp.avversario === 'umano'; // due persone nel Tutor (non il registratore)
+const dueUmani = () => REG || persone();
+const umano = p => dueUmani() || p === 0;
+// dadi a mano: si inseriscono le facce con il tastierino (per entrambi i lati, bot compreso)
+const aMano = () => !REG && S.imp.dadi === 'mano';
 
 const R = Regole;
 // Livelli dell'avversario. rumore = disturbo casuale sull'equity delle mosse (e del cubo):
@@ -31,7 +37,8 @@ const RITMO = new URLSearchParams(location.search).has('veloce') ? 0 : 1;
 // ---------- stato ----------
 const matchNuovo = lunghezza => ({ lunghezza, punteggio: [0, 0], crawford: false, crawfordFatta: false, finito: false });
 function statoNuovo() {
-  const imp = { livello: 'top', tutor: true, lunghezza: 0 };
+  // avversario: 'bot' o 'umano' (due persone, con i nomi in nomi); dadi: 'auto' o 'mano'
+  const imp = { livello: 'top', tutor: true, lunghezza: 0, avversario: 'bot', dadi: 'auto' };
   return { imp, match: matchNuovo(0), sessione: [0, 0], partite: 0, g: null };
 }
 function carica() { try { const s = JSON.parse(localStorage.getItem(SALVA)); return s && s.imp ? s : null; } catch (e) { return null; } }
@@ -43,19 +50,32 @@ const VECCHI_LIVELLI = { campione: 'extreme', esperto: 'top', avanzato: 'good', 
 if (!LIVELLI[S.imp.livello]) S.imp.livello = VECCHI_LIVELLI[S.imp.livello] || 'top';
 S.stat = S.stat || { mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 };
 // stato temporaneo (non salvato)
-const T = { ordine: [], legali: null, passi: [], gruppi: [], sel: null, analisi: null, analisiCubo: null, analisiRisposta: null, mostra: null, occupato: false, feedback: [], motorePronto: false, drag: null, ultimaVis: null, anteprima: null, cachePerche: new Map() };
+// gen cresce a ogni «Indietro»: le azioni rimandate (timer, analisi) di prima non toccano più la partita
+const T = { ordine: [], legali: null, passi: [], gruppi: [], sel: null, analisi: null, analisiCubo: null, analisiRisposta: null, mostra: null, occupato: false, feedback: [], motorePronto: false, drag: null, ultimaVis: null, anteprima: null, cachePerche: new Map(), gen: 0, dadoPrimo: null, inCorso: new Set() };
 
 const $ = id => document.getElementById(id);
 const su = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
 // nome del giocatore p nei messaggi
-const nomeDi = p => (REG ? Registra.nome(p) : p === 0 ? 'tu' : 'il bot');
+const NOMI_PRED = ['Io', 'Avversario'];
+const nomeDi = p => (REG ? Registra.nome(p) : persone() ? (S.imp.nomi && S.imp.nomi[p]) || NOMI_PRED[p] : p === 0 ? 'tu' : 'il bot');
+// nome breve nel punteggio, nei pip e nella lista delle mosse
+const etichetta = p => (persone() ? nomeDi(p) : p === 0 ? 'tu' : 'bot');
+// «Hai» contro il bot, «Claudio ha» tra due persone (già con l'HTML protetto)
+const ha = p => (dueUmani() ? `${esc(nomeDi(p))} ha` : 'Hai');
+// durante la partita i giudizi non si vedono: nel registratore, e tra due persone a tutor spento
+const giudiziNascosti = () => REG || (persone() && !S.imp.tutor);
 // zona della tavola (numerazione del giocatore in basso) ↔ punto del giocatore p; barra (25) e fuori (0) non cambiano
 const daTavola = (p, z) => (z === null || z === 0 || z === 25 || p === 0 ? z : 25 - z);
 const aTavola = daTavola;
 const sicuro = p => { p.catch(e => console.error(e)); return p; };
 const attendi = ms => new Promise(r => setTimeout(r, ms * RITMO));
-// esegue fn più tardi solo se nel frattempo non è iniziata un'altra partita
-function dopo(ms, fn) { const g = S.g; setTimeout(() => { if (S.g === g) fn(); }, ms * RITMO); }
+// esegue fn più tardi solo se nel frattempo non è iniziata un'altra partita (né si è tornati indietro)
+function dopo(ms, fn) { const g = S.g, gen = T.gen; setTimeout(() => { if (S.g === g && T.gen === gen) fn(); }, ms * RITMO); }
+// analisi in sottofondo: a fine partita il riepilogo aspetta che siano finite
+function traccia(pr) { if (pr && pr.finally) { T.inCorso.add(pr); pr.finally(() => T.inCorso.delete(pr)); } return pr; }
+async function attendiAnalisi(suAvanzamento) {
+  while (T.inCorso.size) { if (suAvanzamento) suAvanzamento(T.inCorso.size); await Promise.allSettled([...T.inCorso]); }
+}
 function dado() { const a = new Uint8Array(1); do { crypto.getRandomValues(a); } while (a[0] >= 252); return 1 + (a[0] % 6); }
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 const num = (x, d = 3) => (x < 0 ? '−' : '+') + Math.abs(x).toFixed(d).replace('.', ',');
@@ -86,32 +106,47 @@ function nuovaPartita() {
   if (T.approfondimento) Motore.annulla();
   if (REG) { Registra.nuova(); return; }
   if (S.match.finito) S.match = matchNuovo(S.imp.lunghezza);
-  let a, c;
-  do { a = dado(); c = dado(); } while (a === c);
   S.partite++;
-  S.g = { numero: S.partite, b: R.iniziale(), turno: a > c ? 0 : 1, dadi: [Math.max(a, c), Math.min(a, c)], cubo: 1, proprietario: -1, fase: 'muovi', storia: [], ultima: null, feedback: [], revisione: null };
-  Object.assign(T, { occupato: false, mostra: null, analisiCubo: null, analisiRisposta: null, anteprima: null, esame: null });
+  S.g = { numero: S.partite, b: R.iniziale(), turno: null, dadi: null, cubo: 1, proprietario: -1, fase: 'apertura', storia: [], ultima: null, feedback: [], revisione: null, annulla: [] };
+  Object.assign(T, { occupato: false, mostra: null, analisiCubo: null, analisiRisposta: null, anteprima: null, esame: null, dadoPrimo: null });
   T.cachePerche.clear();
+  T.gen++;
   nascondiSuggerimento();
   disegnaTutor();
-  info(`Tiro d'apertura: tu ${a}, bot ${c}: ${a > c ? 'inizi tu' : 'inizia il bot'}.`);
+  info('');
+  if (aMano()) { messaggioApertura(); disegna(); salva(); return; }
+  tiroApertura();
+}
+// Tiro d'apertura automatico: un dado a testa, chi fa di più inizia con i due dadi.
+function tiroApertura() {
+  let a, c;
+  do { a = dado(); c = dado(); } while (a === c);
+  const p = a > c ? 0 : 1;
+  info(persone() ? `Tiro d'apertura: ${nomeDi(0)} ${a}, ${nomeDi(1)} ${c}: inizia ${nomeDi(p)}.` : `Tiro d'apertura: tu ${a}, bot ${c}: ${p === 0 ? 'inizi tu' : 'inizia il bot'}.`);
+  apertura(p, [Math.max(a, c), Math.min(a, c)]);
+}
+function apertura(p, dadi) {
+  const g = S.g;
+  Object.assign(g, { turno: p, dadi, fase: 'muovi' });
+  delete g.inizia;
   preparaMossa();
 }
+function messaggioApertura() { messaggio("Tiro d'apertura (dadi a mano): scegli qui sotto chi inizia, poi i due dadi."); }
 
 function preparaMossa() {
   const g = S.g;
   T.legali = R.mosseLegali(g.b, g.turno, g.dadi[0], g.dadi[1]);
-  T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null; T.mostra = null;
+  T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null; T.mostra = null; T.dadoPrimo = null;
   if (T.legali.lunghezza === 0) {
     g.storia.push({ giocatore: g.turno, tipo: 'mossa', dadi: g.dadi.slice(), notazione: 'nessuna mossa', bPrima: R.clona(g.b), passi: [], scelte: 0, cuboVal: g.cubo, prop: g.proprietario, ...(g.auto && !REG && g.turno === 0 ? { auto: true } : {}) });
-    if (g.turno === 1 || REG) g.ultima = { giocatore: g.turno, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
-    messaggio(REG ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: nessuna mossa possibile.` : g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
+    if (g.turno === 1 || dueUmani()) g.ultima = { giocatore: g.turno, passi: [], dadi: g.dadi.slice(), bPrima: R.clona(g.b) };
+    messaggio(dueUmani() ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: nessuna mossa possibile.` : g.turno === 0 ? `Hai tirato ${dt(g.dadi)}: nessuna mossa possibile.` : `Il bot ha tirato ${dt(g.dadi)} e non può muovere.`);
     disegna(); salva();
     dopo(1700, passaTurno);
     return;
   }
   if (umano(g.turno) && !(g.auto && !REG)) {
-    if ((S.imp.tutor || REG) && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, g.turno, g.dadi, contesto(), PLY_TUTOR));
+    if ((S.imp.tutor || dueUmani()) && T.legali.mosse.length > 1) T.analisi = sicuro(Motore.mosse(g.b, g.turno, g.dadi, contesto(), PLY_TUTOR));
     T.ordine = [Math.max(...g.dadi), Math.min(...g.dadi)];
     messaggioMossa();
     disegna(); salva();
@@ -124,6 +159,7 @@ function preparaMossa() {
 
 function passaTurno() {
   const g = S.g;
+  if (!g || g.fase === 'fine') return; // per esempio partita chiusa a tavolino nel frattempo
   g.turno = 1 - g.turno; g.dadi = null; g.fase = 'preTiro';
   T.legali = null; T.passi = []; T.gruppi = []; T.sel = null;
   iniziaTurno();
@@ -134,23 +170,22 @@ async function iniziaTurno() {
   salva();
   if (REG) { Registra.inizioTurno(); return; }
   if (g.turno === 0 && g.auto) { turnoAuto(); return; }
-  if (g.turno === 0) {
-    if (puoRaddoppiare(0)) {
-      T.analisiCubo = S.imp.tutor ? sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR)) : null;
-      messaggio('Tocca a te: tocca la tavola per tirare i dadi, oppure raddoppia.');
-      disegna();
-    } else {
-      // niente tiro automatico: tiri tu, così intanto vedi la mossa del bot
-      messaggio('Tocca a te: tocca la tavola per tirare i dadi.');
-      disegna();
-    }
+  if (umano(g.turno)) {
+    // tra due persone il cubo si analizza sempre (serve al riepilogo); contro il bot solo con il tutor
+    T.analisiCubo = puoRaddoppiare(g.turno) && (S.imp.tutor || persone()) ? sicuro(Motore.cubo(g.b, g.turno, contesto(), PLY_TUTOR)) : null;
+    T.dadoPrimo = null;
+    // niente tiro automatico: tiri tu, così intanto vedi la mossa dell'avversario
+    messaggioTurno();
+    disegna();
     return;
   }
   T.occupato = true;
   messaggio('Tocca al bot…');
   disegna();
+  let pensato = false;
   if (puoRaddoppiare(1)) {
     const liv = LIVELLI[S.imp.livello];
+    pensato = true;
     try {
       const c = await Motore.cubo(g.b, 1, contesto(), liv.ply);
       if (S.g !== g) return;
@@ -160,17 +195,97 @@ async function iniziaTurno() {
   await attendi(PAUSA_BOT);
   if (S.g !== g) return;
   T.occupato = false;
-  tira();
+  tira(null, pensato ? 'Il bot non raddoppia: inserisci i suoi dadi.' : null);
+}
+// Prima del tiro, quando tocca a una persona.
+function messaggioTurno() {
+  const g = S.g, p = g.turno, puo = puoRaddoppiare(p);
+  const chi = persone() ? `Tocca a ${nomeDi(p)}` : 'Tocca a te';
+  messaggio(aMano() ? `${chi}: inserisci i dadi qui sotto${puo ? ', oppure raddoppia' : ''}.` : `${chi}: tocca la tavola per tirare i dadi${puo ? ', oppure raddoppia' : ''}.`);
 }
 
-function tira() {
+// Chi è di turno tira senza raddoppiare (dadi: quelli inseriti a mano, se ci sono).
+function tira(dadi, msgDadi) {
   const g = S.g;
   if (!g || g.fase !== 'preTiro' || REG) return;
-  if (g.turno === 0 && T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 0, contesto()) }, T.analisiCubo, false);
+  const p = g.turno;
+  if (umano(p) && T.analisiCubo) traccia(valutaCubo({ giocatore: p, tipo: 'cubo', decisione: 'tiro', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, p, contesto()) }, T.analisiCubo, false));
   T.analisiCubo = null;
-  g.dadi = [dado(), dado()];
+  lanciaDadi(dadi, msgDadi);
+}
+// Il cubo è deciso: servono i dadi di chi è di turno. Tirati dall'app, oppure (dadi a mano) si aspetta il tastierino.
+function lanciaDadi(dadi, msgDadi) {
+  const g = S.g;
+  if (!dadi && aMano()) {
+    g.fase = 'dadi'; g.dadi = null; T.dadoPrimo = null;
+    messaggioDadi(msgDadi);
+    disegna(); salva();
+    return;
+  }
+  g.dadi = dadi || [dado(), dado()];
   g.fase = 'muovi';
   preparaMossa();
+}
+function messaggioDadi(testo) {
+  const p = S.g.turno;
+  messaggio(testo || (persone() ? `Inserisci i dadi di ${nomeDi(p)} qui sotto.` : p === 0 ? 'Inserisci i tuoi dadi qui sotto.' : 'Inserisci i dadi del bot qui sotto.'));
+}
+// Tiro chiesto da una persona (tocco sulla tavola o pulsante), con i dadi dell'app.
+function tiraUmano() {
+  const g = S.g;
+  if (!g || g.fase !== 'preTiro' || !umano(g.turno) || g.auto || T.occupato || aMano()) return;
+  if (persone()) istantanea();
+  tira();
+}
+// Dadi scelti nel tastierino: tiro d'apertura, tiro di chi è di turno o dadi del bot.
+function inserisciDadi(d) {
+  const g = S.g;
+  if (!g || REG || T.occupato || T.esame) return;
+  if (g.fase === 'apertura') {
+    if (g.inizia !== 0 && g.inizia !== 1) { messaggio('Prima scegli chi inizia.'); return; }
+    if (d[0] === d[1]) { messaggio("Nel tiro d'apertura i due dadi sono diversi: se escono uguali si ritira."); return; }
+    istantanea();
+    info('');
+    apertura(g.inizia, d);
+    return;
+  }
+  if (g.fase === 'preTiro' && umano(g.turno) && !g.auto) { istantanea(); tira(d); return; }
+  if (g.fase === 'dadi') { istantanea(); lanciaDadi(d); }
+}
+
+// ---------- «Indietro» (due persone) e «Correggi i dadi» (contro il bot, dadi a mano) ----------
+// Prima di ogni azione si salva com'era la partita. Tra due persone si torna indietro quanto si vuole;
+// contro il bot si tiene solo l'ultimo inserimento dei dadi, e una tua decisione lo cancella
+// (così si corregge un tiro inserito male, ma non si riprende una mossa confermata).
+function istantanea() {
+  const g = S.g;
+  if (!g || REG || (!persone() && !aMano())) return;
+  const x = JSON.stringify({ b: g.b, turno: g.turno, dadi: g.dadi, cubo: g.cubo, proprietario: g.proprietario, fase: g.fase, inizia: g.inizia, n: g.storia.length, ultima: g.ultima, feedback: g.feedback, revisione: g.revisione, match: S.match, sessione: S.sessione });
+  if (!persone()) { g.annulla = [x]; return; }
+  g.annulla = g.annulla || [];
+  g.annulla.push(x);
+  if (g.annulla.length > 120) g.annulla.shift();
+}
+const puoAnnullare = () => { const g = S.g; return !!(g && g.annulla && g.annulla.length && !T.occupato && !T.esame && (persone() || (aMano() && g.fase !== 'fine'))); };
+function indietro() {
+  const g = S.g;
+  if (!puoAnnullare()) return;
+  if (T.approfondimento) Motore.annulla();
+  const x = JSON.parse(g.annulla.pop());
+  Object.assign(g, { b: x.b, turno: x.turno, dadi: x.dadi, cubo: x.cubo, proprietario: x.proprietario, fase: x.fase, ultima: x.ultima, feedback: x.feedback || [], revisione: x.revisione });
+  if (x.inizia === 0 || x.inizia === 1) g.inizia = x.inizia; else delete g.inizia;
+  g.storia.length = x.n;
+  for (const k of ['vincitore', 'punti', 'modo', 'valore', 'statContata']) delete g[k];
+  S.match = x.match; S.sessione = x.sessione;
+  T.gen++;
+  Object.assign(T, { passi: [], gruppi: [], sel: null, analisi: null, analisiCubo: null, analisiRisposta: null, anteprima: null, mostra: null, dadoPrimo: null, ultimaVis: null });
+  T.cachePerche.clear();
+  if ($('dlgFine').open) $('dlgFine').close('');
+  nascondiSuggerimento();
+  salva();
+  disegnaTutor();
+  riprendiFase();
+  info(persone() ? "Annullata l'ultima azione." : 'Dadi annullati: inseriscili di nuovo.');
 }
 
 function conferma() {
@@ -178,19 +293,21 @@ function conferma() {
   const p = g.turno;
   if (!umano(p) || g.fase !== 'muovi' || !T.legali || T.passi.length !== T.legali.lunghezza || T.occupato) return;
   if (REG) Registra.istantanea();
+  else if (persone()) istantanea();
+  else g.annulla = []; // contro il bot: una mossa confermata non si riprende
   const nb = applicaPassi(g.b, p, T.passi);
   const voce = { giocatore: p, tipo: 'mossa', dadi: g.dadi.slice(), notazione: R.notazione(T.passi), xgid: R.xgid(g.b, p, { ...contesto(), dadi: g.dadi }), scelte: T.legali.mosse.length, cuboVal: g.cubo, prop: g.proprietario };
   Object.assign(voce, { bPrima: R.clona(g.b), passi: T.passi.slice() });
   g.storia.push(voce);
-  g.ultima = REG ? { giocatore: p, passi: T.passi.slice(), dadi: g.dadi.slice(), bPrima: R.clona(g.b) } : { giocatore: 0, passi: T.passi.slice() };
+  g.ultima = dueUmani() ? { giocatore: p, passi: T.passi.slice(), dadi: g.dadi.slice(), bPrima: R.clona(g.b) } : { giocatore: 0, passi: T.passi.slice() };
   const analisi = T.analisi;
   g.revisione = null; T.anteprima = null; T.cachePerche.clear();
-  if (analisi) { const pv = valutaMossa(voce, analisi, nb, R.clona(g.b)); if (REG) Registra.traccia(pv); }
+  if (analisi) { const pv = valutaMossa(voce, analisi, nb, R.clona(g.b)); if (REG) Registra.traccia(pv); else traccia(pv); }
   g.b = nb;
   T.passi = []; T.gruppi = []; T.sel = null; T.analisi = null;
   nascondiSuggerimento();
-  info(REG ? `${nomeDi(p)} ha giocato ${dt(voce.dadi)}: ${voce.notazione}.` : `Hai giocato ${dt(voce.dadi)}: ${voce.notazione}.`);
-  if (REG) { dopoMossa(p); return; }
+  info(dueUmani() ? `${nomeDi(p)} ha giocato ${dt(voce.dadi)}: ${voce.notazione}.` : `Hai giocato ${dt(voce.dadi)}: ${voce.notazione}.`);
+  if (dueUmani()) { dopoMossa(p); return; }
   if (analisi && conPausa() && R.fuori(g.b, 0) < 15) {
     g.fase = 'revisione';
     messaggio('Tocca le mosse in classifica per vederle sulla tavola; poi tocca la tavola per far giocare il bot.');
@@ -306,7 +423,7 @@ async function rispostaAuto() {
 }
 function avviaAuto() {
   const g = S.g;
-  if (!g || REG || g.auto || g.fase === 'fine' || (T.occupato && g.turno === 0)) return;
+  if (!g || dueUmani() || g.auto || g.fase === 'fine' || (T.occupato && g.turno === 0)) return;
   if (T.esame) chiudiEsame();
   g.auto = true;
   // la decisione in sospeso passa al pilota: il tutor non la giudica
@@ -330,10 +447,10 @@ function fermaAuto() {
   disegna();
 }
 
-// Rianima l'ultima mossa del bot, partendo dalla posizione prima della mossa.
+// Rianima l'ultima mossa dell'avversario (il bot, o l'altra persona), partendo dalla posizione prima della mossa.
 async function rivediMossaBot() {
   const g = S.g, u = g && g.ultima;
-  if (!u || u.giocatore !== 1 || !u.passi.length || !u.bPrima || T.occupato || T.passi.length) return;
+  if (!u || u.giocatore === g.turno || !u.passi.length || !u.bPrima || T.occupato || T.passi.length) return;
   T.occupato = true;
   const b = R.clona(u.bPrima);
   T.ultimaVis = { ...u, passi: [] };
@@ -341,7 +458,7 @@ async function rivediMossaBot() {
   disegna();
   await attendi(PAUSA_BOT * 1.5);
   for (let i = 0; i < u.passi.length && S.g === g; i++) {
-    R.applica(b, 1, u.passi[i].da, u.passi[i].a);
+    R.applica(b, u.giocatore, u.passi[i].da, u.passi[i].a);
     T.mostra = R.clona(b);
     T.ultimaVis = { ...u, passi: u.passi.slice(0, i + 1) };
     disegna();
@@ -366,14 +483,26 @@ function botAccetta(c, liv) {
 
 async function raddoppia() {
   const g = S.g;
-  if (!puoRaddoppiare(0) || T.occupato) return;
-  T.occupato = true;
+  if (!g || !umano(g.turno) || !puoRaddoppiare(g.turno) || T.occupato) return;
+  const p = g.turno;
+  if (persone()) istantanea();
+  else g.annulla = []; // contro il bot: dopo una tua decisione non si correggono i dadi di prima
   const nuovo = g.cubo * 2;
-  if (T.analisiCubo) valutaCubo({ giocatore: 0, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 0, contesto()) }, T.analisiCubo, true);
+  const analisi = T.analisiCubo || (persone() ? sicuro(Motore.cubo(g.b, p, contesto(), PLY_TUTOR)) : null);
+  if (analisi) traccia(valutaCubo({ giocatore: p, tipo: 'cubo', decisione: 'raddoppio', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, p, contesto()) }, analisi, true));
   T.analisiCubo = null;
-  g.storia.push({ giocatore: 0, tipo: 'raddoppio', cubo: nuovo, ...(g.auto ? { auto: true } : {}) });
-  messaggio(`${g.auto ? 'Il pilota automatico raddoppia' : 'Raddoppi'} a ${nuovo}: il bot ci pensa…`);
+  g.storia.push({ giocatore: p, tipo: 'raddoppio', cubo: nuovo, ...(g.auto ? { auto: true } : {}) });
   nascondiSuggerimento();
+  if (persone()) {
+    // risponde l'altra persona: tocca il cubo offerto, oppure Accetta / Passa
+    g.fase = 'risposta';
+    T.analisiRisposta = analisi;
+    messaggioRisposta();
+    disegna(); salva();
+    return;
+  }
+  T.occupato = true;
+  messaggio(`${g.auto ? 'Il pilota automatico raddoppia' : 'Raddoppi'} a ${nuovo}: il bot ci pensa…`);
   disegna();
   const liv = LIVELLI[S.imp.livello];
   let accetta = true;
@@ -390,9 +519,7 @@ async function raddoppia() {
   g.storia.push({ giocatore: 1, tipo: 'risposta', decisione: 'accetta' });
   g.cubo = nuovo; g.proprietario = 1;
   info(`Il bot ha accettato: il cubo è a ${nuovo}.`);
-  g.dadi = [dado(), dado()];
-  g.fase = 'muovi';
-  preparaMossa();
+  lanciaDadi(null, `Il bot ha accettato: il cubo è a ${nuovo}. Inserisci i tuoi dadi qui sotto.`);
 }
 
 function botRaddoppia(c) {
@@ -404,28 +531,39 @@ function botRaddoppia(c) {
   messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`);
   disegna(); salva();
 }
+// Analisi per la risposta al raddoppio (dal punto di vista di chi raddoppia, g.turno).
 function preparaRisposta(c) {
   const g = S.g;
+  if (persone()) { T.analisiRisposta = sicuro(Motore.cubo(g.b, g.turno, contesto(), PLY_TUTOR)); return; }
   const liv = LIVELLI[S.imp.livello];
   T.analisiRisposta = !S.imp.tutor ? null : (c && liv.ply === PLY_TUTOR ? Promise.resolve(c) : sicuro(Motore.cubo(g.b, 1, contesto(), PLY_TUTOR)));
 }
+function messaggioRisposta() {
+  const g = S.g;
+  messaggio(persone() ? `${nomeDi(g.turno)} raddoppia a ${g.cubo * 2}: ${nomeDi(1 - g.turno)} tocca il cubo per accettare, oppure Accetta / Passa.`
+    : `Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`);
+}
 
+// Risposta di una persona al raddoppio di chi è di turno (il bot, o l'altra persona).
 function rispondi(accetta) {
   const g = S.g;
-  if (!g || g.fase !== 'risposta') return;
-  const voce = { giocatore: 0, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, 1, contesto()) };
+  if (!g || g.fase !== 'risposta' || T.occupato) return;
+  const t = 1 - g.turno; // chi risponde
+  if (!umano(t)) return;
+  if (persone()) istantanea();
+  else g.annulla = [];
+  const voce = { giocatore: t, tipo: 'risposta', decisione: accetta ? 'accetta' : 'passa', bPrima: R.clona(g.b), cuboVal: g.cubo, prop: g.proprietario, xgidCubo: R.xgid(g.b, g.turno, contesto()) };
   if (g.auto) voce.auto = true;
   g.storia.push(voce);
-  if (T.analisiRisposta && !g.auto) valutaRisposta(voce, T.analisiRisposta, accetta);
+  if (T.analisiRisposta && !g.auto) traccia(valutaRisposta(voce, T.analisiRisposta, accetta));
   T.analisiRisposta = null;
   nascondiSuggerimento();
-  const chi = g.auto ? 'Il pilota automatico ha' : 'Hai';
-  if (!accetta) { info(`${chi} passato il raddoppio del bot.`); fineGioco(1, 1, 'passa'); return; }
-  g.cubo *= 2; g.proprietario = 0;
+  const chi = persone() ? `${nomeDi(t)} ha` : g.auto ? 'Il pilota automatico ha' : 'Hai';
+  const di = persone() ? `di ${nomeDi(g.turno)}` : 'del bot';
+  if (!accetta) { info(`${chi} passato il raddoppio ${di}.`); fineGioco(g.turno, 1, 'passa'); return; }
+  g.cubo *= 2; g.proprietario = t;
   info(`${chi} accettato: il cubo è a ${g.cubo}.`);
-  g.dadi = [dado(), dado()];
-  g.fase = 'muovi';
-  preparaMossa();
+  lanciaDadi(null, persone() ? `${nomeDi(t)} ha accettato: il cubo è a ${g.cubo}. Inserisci i dadi di ${nomeDi(g.turno)} qui sotto.` : null);
 }
 
 // ---------- fine partita ----------
@@ -433,9 +571,12 @@ function fineGioco(v, valore, modo) {
   if (REG) { Registra.fine(v, valore, modo); return; }
   const g = S.g;
   let mult = valore;
-  if (modo === 'uscita' && !S.match.lunghezza && g.cubo === 1) mult = 1; // regola Jacoby
+  // regola Jacoby (money): senza cubo girato gammon e backgammon valgono come partita semplice
+  if ((modo === 'uscita' || modo === 'abbandono') && !S.match.lunghezza && g.cubo === 1) mult = 1;
   const punti = modo === 'passa' ? g.cubo : mult * g.cubo;
   Object.assign(g, { fase: 'fine', vincitore: v, punti, modo, valore: modo === 'passa' ? 1 : valore });
+  if (!persone()) g.annulla = []; // contro il bot, a partita finita non si torna indietro
+  T.legali = null; T.passi = []; T.gruppi = [];
   const m = S.match;
   if (m.lunghezza) {
     m.punteggio[v] = Math.min(m.lunghezza, m.punteggio[v] + punti);
@@ -444,7 +585,7 @@ function fineGioco(v, valore, modo) {
     else if (!m.crawfordFatta && m.punteggio[v] === m.lunghezza - 1) { m.crawford = true; m.crawfordFatta = true; }
   } else S.sessione[v] += punti;
   T.occupato = false; T.mostra = null;
-  messaggio(v === 0 ? `Hai vinto ${punti} punt${punti === 1 ? 'o' : 'i'}.` : `Il bot vince ${punti} punt${punti === 1 ? 'o' : 'i'}.`);
+  messaggio(persone() ? `${nomeDi(v)} vince ${punti} punt${punti === 1 ? 'o' : 'i'}.` : v === 0 ? `Hai vinto ${punti} punt${punti === 1 ? 'o' : 'i'}.` : `Il bot vince ${punti} punt${punti === 1 ? 'o' : 'i'}.`);
   salva(); disegna();
   dopo(900, mostraFine);
 }
@@ -484,9 +625,10 @@ function perche(bPrima, best, altra, p = 0) {
   const b1 = R.applicaNotazione(bPrima, p, best.mossa), b2 = R.applicaNotazione(bPrima, p, altra.mossa);
   if (!b1 || !b2) return null;
   const s = Spiega.confronta(bPrima, b1, b2, p, best.prob, altra.prob);
-  const adatta = t => (altra.mia ? (REG ? t.replace(/\bla tua\b/g, 'quella giocata') : t) : t.replace(/\bla tua\b/g, 'l\'altra'));
+  const giocata = dueUmani() || p === 1; // la mossa giocata non è «la tua»: di una delle due persone, o del bot
+  const adatta = t => (altra.mia ? (giocata ? t.replace(/\bla tua\b/g, 'quella giocata') : t) : t.replace(/\bla tua\b/g, 'l\'altra'));
   const pro = (s.pro.length ? s.pro : ['nessuna differenza semplice da misurare: conta la disposizione complessiva delle pedine, che gnubg valuta migliore']).map(adatta);
-  const html = `<div class="perche"><b>Perché ${esc(best.mossa)} è meglio ${altra.mia ? (REG ? 'di quella giocata' : 'della tua') : 'di ' + esc(altra.mossa)}</b><ul>` +
+  const html = `<div class="perche"><b>Perché ${esc(best.mossa)} è meglio ${altra.mia ? (giocata ? 'di quella giocata' : 'della tua') : 'di ' + esc(altra.mossa)}</b><ul>` +
     pro.map(t => `<li>${esc(maiuscola(t))}.</li>`).join('') + '</ul>' +
     (s.contro.length ? `<p class="contro">In cambio: ${esc(adatta(s.contro.join('; ')))}.</p>` : '') +
     (s.prob ? `<p class="muted">${esc(s.prob)}</p>` : '') + '</div>';
@@ -508,20 +650,22 @@ async function valutaMossa(voce, promessa, bMia, bPrima) {
     voce.alternative = lista.slice(0, 3).map(m => ({ mossa: m.mossa, eq: m.eq }));
     const posto = lista.indexOf(mia) + 1;
     const html = voce.errore < 0.0005
-      ? `${mossaHtml(voce.notazione)} è la mossa migliore (su ${lista.length}).`
-      : `Hai giocato ${mossaHtml(voce.notazione)}: ${posto}ª su ${lista.length}, ${num(-voce.errore)} dalla migliore.`;
+      ? `${dueUmani() ? esc(nomeDi(p)) + ': ' : ''}${mossaHtml(voce.notazione)} è la mossa migliore (su ${lista.length}).`
+      : `${ha(p)} giocato ${mossaHtml(voce.notazione)}: ${posto}ª su ${lista.length}, ${num(-voce.errore)} dalla migliore.`;
     // righe della classifica: le prime 5 e, se è più in basso, la tua
     const iMia = lista.indexOf(mia);
     const indici = lista.slice(0, 5).map((m, i) => i);
     if (iMia >= 5) indici.push(iMia);
     const righe = indici.map(i => ({ pos: i + 1, mossa: lista[i].mossa, eq: lista[i].eq, prob: lista[i].prob, mia: i === iMia }));
-    g.revisione = { bPrima, bMia, righe, iMia: righe.findIndex(r => r.mia), totale: lista.length, dadi: voce.dadi, giocatore: p };
-    Object.assign(voce, { bPrima, righe, iMia: g.revisione.iMia, totale: lista.length }); // per rivederla dal riepilogo
+    const iMiaR = righe.findIndex(r => r.mia);
+    Object.assign(voce, { bPrima, righe, iMia: iMiaR, totale: lista.length }); // per rivederla dal riepilogo
     if (voce.errore >= 0.005) {
       try { const sp = perche(bPrima, righe[0], righe.find(r => r.mia), p); if (sp) voce.perche = sp.motivi; } catch (e) { console.error(e); }
     }
-    if (REG) { salva(); disegnaStoria(); return; }
-    aggiungiFeedback({ ...giudizio(voce.errore), titolo: `Dadi ${dt(voce.dadi)}`, html, mossa: true });
+    if (!g.storia.includes(voce)) return; // mossa annullata con «Indietro» mentre gnubg la analizzava
+    g.revisione = { bPrima, bMia, righe, iMia: iMiaR, totale: lista.length, dadi: voce.dadi, giocatore: p };
+    if (giudiziNascosti()) { salva(); disegnaStoria(); return; }
+    aggiungiFeedback({ ...giudizio(voce.errore), titolo: persone() ? `${nomeDi(p)} · dadi ${dt(voce.dadi)}` : `Dadi ${dt(voce.dadi)}`, html, mossa: true });
     if (g.fase === 'revisione') disegna();
     salva(); disegnaStoria();
   } catch (e) { console.error(e); }
@@ -539,9 +683,12 @@ async function valutaCubo(voce, promessa, haRaddoppiato) {
     const vicino = Math.abs(conRaddoppio - c.nd) < 0.06;
     if (!haRaddoppiato && err < 0.02 && !vicino) { voce.irrilevante = true; salva(); return; } // decisione ovvia: niente da dire
     Object.assign(voce, { errore: err, corretta: GnubgParse.descriviCubo(c), c });
+    if (!g.storia.includes(voce)) return; // annullata con «Indietro» nel frattempo
     disegnaStoria();
-    const fatto = haRaddoppiato ? 'Hai raddoppiato' : 'Non hai raddoppiato';
-    aggiungiFeedback({ ...giudizio(err), titolo: 'Cubo', html: `${fatto}${err >= 0.0005 ? ` (${num(-err)})` : ''}. Giusto: <b>${esc(voce.corretta)}</b>. <span class="muted">Vinci ${ilPerc(c.prob.vince)} (gammon ${perc(c.prob.vinceGammon)}).</span>` });
+    if (giudiziNascosti()) { salva(); return; }
+    const chi = dueUmani() ? esc(nomeDi(voce.giocatore)) : null;
+    const fatto = chi ? `${chi} ${haRaddoppiato ? 'ha raddoppiato' : 'non ha raddoppiato'}` : haRaddoppiato ? 'Hai raddoppiato' : 'Non hai raddoppiato';
+    aggiungiFeedback({ ...giudizio(err), titolo: 'Cubo', html: `${fatto}${err >= 0.0005 ? ` (${num(-err)})` : ''}. Giusto: <b>${esc(voce.corretta)}</b>. <span class="muted">${chi ? `${chi} vince` : 'Vinci'} ${ilPerc(c.prob.vince)} (gammon ${perc(c.prob.vinceGammon)}).</span>` });
     salva();
   } catch (e) { console.error(e); }
 }
@@ -554,8 +701,11 @@ async function valutaRisposta(voce, promessa, accetta) {
     voce.errore = accetta === c.accettare ? 0 : Math.abs(c.dt - c.dp);
     voce.corretta = c.accettare ? 'Accetta' : 'Passa';
     voce.c = c;
+    if (!g.storia.includes(voce)) return; // annullata con «Indietro» nel frattempo
     disegnaStoria();
-    aggiungiFeedback({ ...giudizio(voce.errore), titolo: 'Risposta al raddoppio', html: `Hai ${accetta ? 'accettato' : 'passato'}${voce.errore ? ` (${num(-voce.errore)})` : ''}. Giusto: <b>${voce.corretta}</b>. <span class="muted">Vinci ${ilPerc(c.prob.perde)} (gammon ${perc(c.prob.perdeGammon)}).</span>` });
+    if (giudiziNascosti()) { salva(); return; }
+    const chi = dueUmani() ? esc(nomeDi(voce.giocatore)) : null;
+    aggiungiFeedback({ ...giudizio(voce.errore), titolo: 'Risposta al raddoppio', html: `${ha(voce.giocatore)} ${accetta ? 'accettato' : 'passato'}${voce.errore ? ` (${num(-voce.errore)})` : ''}. Giusto: <b>${voce.corretta}</b>. <span class="muted">${chi ? `${chi} vince` : 'Vinci'} ${ilPerc(c.prob.perde)} (gammon ${perc(c.prob.perdeGammon)}).</span>` });
     salva();
   } catch (e) { console.error(e); }
 }
@@ -583,7 +733,7 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
     const salto = i > 0 && r.pos !== rev.righe[i - 1].pos + 1 ? '<tr class="salto"><td colspan="5">⋮</td></tr>' : '';
     const cls = [r.mia ? 'mia' : '', i === sel ? 'scelta' : '', attiva ? 'tocca' : ''].filter(Boolean).join(' ');
     return salto + `<tr${cls ? ` class="${cls}"` : ''}${attiva ? ` data-i="${i}"` : ''}><td class="num">${r.pos}.</td>` +
-      `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : rev.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
+      `<td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${dueUmani() ? 'giocata' : rev.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
       `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`}</td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${r.prob ? perc(r.prob.vince) : ''}</td></tr>`;
   }).join('');
   let html = (attiva ? `<p class="suggerimento-tocca">Tocca una mossa per vederla sulla tavola.${rev.ply === 3 ? ' <span class="muted">· analisi a 3-ply</span>' : ''}</p>` : '') +
@@ -605,18 +755,18 @@ function dettaglioRevisione(rev = S.g.revisione, attiva = S.g.fase === 'revision
 function disegnaEsame() {
   const v = voceEsame(), box = $('tutor');
   const { pos, lista } = T.esame;
-  const senzaAnalisi = v.notazione === 'nessuna mossa' ? 'Nessuna' : v.scelte === 1 ? 'Obbligata' : !REG && v.giocatore === 1 ? 'Bot' : '—';
-  const mostraGiudizio = typeof v.errore === 'number' && (!REG || S.g.fase === 'fine');
+  const senzaAnalisi = v.notazione === 'nessuna mossa' ? 'Nessuna' : v.scelte === 1 ? 'Obbligata' : !dueUmani() && v.giocatore === 1 ? 'Bot' : '—';
+  const mostraGiudizio = typeof v.errore === 'number' && (!giudiziNascosti() || S.g.fase === 'fine');
   const gz = mostraGiudizio ? giudizio(v.errore) : { cls: 'buona', etichetta: v.tipo === 'mossa' ? senzaAnalisi : '—' };
   let testo, dettaglio;
-  const chi = REG ? `${esc(nomeDi(v.giocatore))} ha` : v.giocatore === 1 ? 'Il bot ha' : 'Hai';
+  const chi = dueUmani() ? `${esc(nomeDi(v.giocatore))} ha` : v.giocatore === 1 ? 'Il bot ha' : 'Hai';
   if (v.tipo === 'mossa' && (!v.righe || !mostraGiudizio)) {
-    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.notazione === 'nessuna mossa' ? `${REG ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Il bot' : 'Tu'}: nessuna mossa possibile.`
+    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.notazione === 'nessuna mossa' ? `${dueUmani() ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Il bot' : 'Tu'}: nessuna mossa possibile.`
       : `${chi} giocato ${mossaHtml(v.notazione)}${v.scelte === 1 ? ": era l'unica mossa possibile" : ''}.`);
     dettaglio = '';
   } else if (v.tipo === 'mossa') {
     const posto = v.righe[v.iMia].pos;
-    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.errore < 0.0005 ? `${REG ? esc(nomeDi(v.giocatore)) + ': ' : ''}${mossaHtml(v.notazione)} è la mossa migliore.` : `${chi} giocato ${mossaHtml(v.notazione)}: ${posto}ª su ${v.totale}, ${num(-v.errore)} dalla migliore.`);
+    testo = `<b>Dadi ${dt(v.dadi)}</b> · ` + (v.errore < 0.0005 ? `${dueUmani() ? esc(nomeDi(v.giocatore)) + ': ' : ''}${mossaHtml(v.notazione)} è la mossa migliore.` : `${chi} giocato ${mossaHtml(v.notazione)}: ${posto}ª su ${v.totale}, ${num(-v.errore)} dalla migliore.`);
     dettaglio = dettaglioRevisione(v, true);
   } else if (v.tipo === 'risposta') {
     testo = `<b>Risposta al raddoppio</b> · ${chi} ${v.decisione === 'accetta' ? 'accettato' : 'passato'}. Giusto: <b>${esc(v.corretta || '?')}</b>.`;
@@ -625,7 +775,7 @@ function disegnaEsame() {
     testo = `<b>Cubo</b> · ${chi} ${v.decisione === 'raddoppio' ? 'raddoppiato' : 'tirato senza raddoppiare'}. Giusto: <b>${esc(v.corretta || '?')}</b>.`;
     dettaglio = tabellaCubo(v.c, false, v.giocatore);
   }
-  box.innerHTML = `<div class="esame-testa"><b>${REG ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Bot' : v.auto ? 'Tu · 🤖 automatico' : 'Tu'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
+  box.innerHTML = `<div class="esame-testa"><b>${dueUmani() ? esc(nomeDi(v.giocatore)) : v.giocatore === 1 ? 'Bot' : v.auto ? 'Tu · 🤖 automatico' : 'Tu'}</b><span class="muted">${pos + 1} di ${lista.length}</span>` +
     `<span class="spazio"></span><button class="ghost" data-esame="-1"${pos ? '' : ' disabled'}>◀</button><button class="ghost" data-esame="1"${pos < lista.length - 1 ? '' : ' disabled'}>▶</button></div>` +
     `<div class="voce"><div class="giudizio"><span class="etichetta ${gz.cls}">${gz.etichetta}</span><div class="dettaglio">${testo}</div></div>${dettaglio}${pannelloApprofondisci(v)}</div>`;
 }
@@ -666,7 +816,7 @@ function pannelloApprofondisci(v) {
   if (v.rollout) {
     const best = v.rollout.righe[0].eq;
     html += `<h4 class="titolo-appro">Rollout · ${v.rollout.prove} partite troncate a ${v.rollout.tronca} mosse</h4><table class="lista-mosse"><thead><tr><th>Mossa</th><th class="num">Equity</th><th class="num">Diff.</th><th class="num">Vinci</th></tr></thead><tbody>` +
-      v.rollout.righe.map((r, i) => `<tr${r.mia ? ' class="mia"' : ''}><td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${REG ? 'giocata' : v.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
+      v.rollout.righe.map((r, i) => `<tr${r.mia ? ' class="mia"' : ''}><td class="mossa">${esc(r.mossa)}${r.mia ? `<span class="tu">${dueUmani() ? 'giocata' : v.giocatore === 1 ? 'bot' : 'tu'}</span>` : ''}</td>` +
         `<td class="num">${i ? num(r.eq) : `<b>${num(r.eq)}</b>`} <span class="muted">±${r.sd.toFixed(3).replace('.', ',')}</span></td><td class="num diff">${i ? num(r.eq - best) : ''}</td><td class="num muted">${perc(r.prob.vince)}</td></tr>`).join('') + '</tbody></table>';
   }
   if (v.rolloutCubo) {
@@ -769,7 +919,7 @@ function apriEsame(lista, pos) {
   const v = voceEsame();
   const inCorso = S.g.fase !== 'fine';
   messaggio(inCorso ? 'Stai rivedendo la partita: ◀ ▶ (o le frecce della tastiera) per scorrere, «Torna alla partita» (o Esc) per riprendere.'
-    : v.tipo === 'mossa' ? `Riesame: la tavola mostra la posizione con la mossa ${REG ? 'giocata' : v.giocatore === 1 ? 'del bot' : 'tua'}; tocca le altre mosse in classifica per confrontarle.` : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
+    : v.tipo === 'mossa' ? `Riesame: la tavola mostra la posizione con la mossa ${dueUmani() ? `giocata da ${nomeDi(v.giocatore)}` : v.giocatore === 1 ? 'del bot' : 'tua'}; tocca le altre mosse in classifica per confrontarle.` : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
   info('');
   disegna(); disegnaTutor();
 }
@@ -785,7 +935,7 @@ function chiudiEsame() {
 function righeStoria() {
   const g = S.g;
   if (!g) return [];
-  const giudizi = !REG || g.fase === 'fine'; // nel registratore niente giudizi durante la partita
+  const giudizi = !giudiziNascosti() || g.fase === 'fine'; // nel registratore (e a tutor spento tra due persone) niente giudizi durante la partita
   const out = [];
   g.storia.forEach((v, i) => {
     let testo;
@@ -811,7 +961,7 @@ function disegnaStoria() {
   document.body.classList.toggle('con-storico', S.imp.storico !== false);
   const righe = righeStoria();
   const sel = T.esame ? T.esame.indice : null;
-  const chi = p => (REG ? nomeDi(p) : p === 0 ? 'Tu' : 'Bot');
+  const chi = p => (dueUmani() ? nomeDi(p) : p === 0 ? 'Tu' : 'Bot');
   box.innerHTML = righe.length ? righe.map(r => `<li class="riga-storia ${r.v.giocatore === 0 ? 'g0' : 'g1'}${r.rivedibile ? ' tocca' : ''}${r.i === sel ? ' sel' : ''}"${r.rivedibile ? ` data-i="${r.i}"` : ''}>` +
     `<span class="pallino"></span><span class="chi">${esc(chi(r.v.giocatore))}</span><span class="testo">${esc(r.testo)}</span>` +
     (r.segno ? `<span class="segno ${r.segno[1]}">${r.segno[0]}</span>` : '') + '</li>').join('')
@@ -827,8 +977,12 @@ function disegnaTutor() {
   const box = $('tutor');
   if (T.esame && voceEsame()) { disegnaEsame(); return; }
   const fb = (S.g && S.g.feedback) || [];
-  if (!S.imp.tutor) { box.innerHTML = '<p class="vuoto">Tutor disattivato: lo riattivi dalle impostazioni ⚙︎. Il suggerimento 💡 resta disponibile.</p>'; return; }
-  if (!fb.length) { box.innerHTML = '<p class="vuoto">Qui vedrai il giudizio sulle tue mosse e sulle decisioni del cubo.</p>'; return; }
+  if (!S.imp.tutor) {
+    box.innerHTML = persone() ? '<p class="vuoto">Tutor disattivato durante la partita (lo riattivi dalle impostazioni ⚙︎): gnubg analizza comunque tutto e a fine partita mostra errori e rating di entrambi. Il suggerimento 💡 resta disponibile.</p>'
+      : '<p class="vuoto">Tutor disattivato: lo riattivi dalle impostazioni ⚙︎. Il suggerimento 💡 resta disponibile.</p>';
+    return;
+  }
+  if (!fb.length) { box.innerHTML = `<p class="vuoto">Qui vedrai il giudizio sulle ${persone() ? 'mosse e sulle decisioni del cubo di entrambi' : 'tue mosse e sulle decisioni del cubo'}.</p>`; return; }
   // la classifica completa solo per l'ultima decisione, a tutta larghezza
   box.innerHTML = fb.map((f, i) => {
     const dettaglio = !i ? (f.mossa && S.g.revisione ? dettaglioRevisione(S.g.revisione, S.g.fase === 'revisione') : (f.dettaglio || '')) : '';
@@ -844,20 +998,21 @@ async function suggerimento() {
   card.hidden = false;
   box.innerHTML = '<p class="vuoto">Il motore sta analizzando…</p>';
   try {
-    if (g.fase === 'muovi' && g.turno === 0 && T.legali && T.legali.lunghezza) {
-      $('titoloSuggerimento').textContent = `Migliori mosse con ${dt(g.dadi)}`;
-      if (!T.analisi) T.analisi = sicuro(Motore.mosse(g.b, 0, g.dadi, contesto(), PLY_TUTOR));
+    const p = g.turno, per = persone() ? ` · ${nomeDi(p)}` : '';
+    if (g.fase === 'muovi' && umano(p) && T.legali && T.legali.lunghezza) {
+      $('titoloSuggerimento').textContent = `Migliori mosse con ${dt(g.dadi)}${per}`;
+      if (!T.analisi) T.analisi = sicuro(Motore.mosse(g.b, p, g.dadi, contesto(), PLY_TUTOR));
       const lista = await T.analisi;
       box.innerHTML = tabellaMosse(lista, null) +
         '<p class="vuoto">Equity di ogni mossa, differenza dalla migliore e probabilità di vincere dopo la mossa.</p>';
-    } else if (g.fase === 'preTiro' && g.turno === 0 && puoRaddoppiare(0)) {
-      $('titoloSuggerimento').textContent = 'Decisione del cubo';
-      if (!T.analisiCubo) T.analisiCubo = sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR));
-      box.innerHTML = tabellaCubo(await T.analisiCubo, false);
-    } else if (g.fase === 'risposta') {
-      $('titoloSuggerimento').textContent = 'Accettare o passare?';
-      if (!T.analisiRisposta) T.analisiRisposta = sicuro(Motore.cubo(g.b, 1, contesto(), PLY_TUTOR));
-      box.innerHTML = tabellaCubo(await T.analisiRisposta, true);
+    } else if (g.fase === 'preTiro' && umano(p) && puoRaddoppiare(p)) {
+      $('titoloSuggerimento').textContent = `Decisione del cubo${per}`;
+      if (!T.analisiCubo) T.analisiCubo = sicuro(Motore.cubo(g.b, p, contesto(), PLY_TUTOR));
+      box.innerHTML = tabellaCubo(await T.analisiCubo, false, p);
+    } else if (g.fase === 'risposta' && umano(1 - p)) {
+      $('titoloSuggerimento').textContent = `Accettare o passare?${persone() ? ` · ${nomeDi(1 - p)}` : ''}`;
+      if (!T.analisiRisposta) T.analisiRisposta = sicuro(Motore.cubo(g.b, p, contesto(), PLY_TUTOR));
+      box.innerHTML = tabellaCubo(await T.analisiRisposta, true, 1 - p);
     } else {
       box.innerHTML = '<p class="vuoto">Il suggerimento è disponibile quando tocca a te decidere.</p>';
     }
@@ -870,7 +1025,7 @@ function tabellaCubo(c, risposta, p = 0) {
   if (!c) return '<p class="vuoto">Analisi non disponibile.</p>';
   const righe = [['Non raddoppiare', c.nd], ['Raddoppia, accetta', c.dt], ['Raddoppia, passa', c.dp]];
   const consiglio = risposta ? (c.accettare ? 'Accetta' : 'Passa') : GnubgParse.descriviCubo(c);
-  const io = REG ? esc(nomeDi(p)) : 'Tu', lui = REG ? esc(nomeDi(1 - p)) : 'il bot';
+  const io = dueUmani() ? esc(nomeDi(p)) : 'Tu', lui = dueUmani() ? esc(nomeDi(1 - p)) : 'il bot';
   const pr = c.prob;
   const prob = risposta
     ? `${io} vince ${ilPerc(pr.perde)} (gammon ${perc(pr.perdeGammon)}), ${lui} ${ilPerc(pr.vince)} (gammon ${perc(pr.vinceGammon)}).`
@@ -921,7 +1076,7 @@ function messaggioMossa() {
   const g = S.g;
   if (mossaCompleta()) { messaggio('Mossa completa: tocca i dadi per confermare, oppure Annulla.'); return; }
   const r = dadiRimasti();
-  const inizio = T.passi.length ? '' : REG ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: ` : `Hai tirato ${dt(g.dadi)}: `;
+  const inizio = T.passi.length ? '' : dueUmani() ? `${nomeDi(g.turno)} ha tirato ${dt(g.dadi)}: ` : `Hai tirato ${dt(g.dadi)}: `;
   messaggio(inizio + (r.length > 1 && r[0] !== r[1]
     ? `tocca una pedina per muovere il ${r[0]} (tocca i dadi per usare prima il ${r[1]}), o trascinala.`
     : `tocca una pedina per muovere il ${r[0]}, o trascinala.`));
@@ -988,9 +1143,10 @@ function pedina(x, y, chiara, evidenzia) {
   return `<circle cx="${x}" cy="${y}" r="${RAGGIO}" fill="${chiara ? COL.chiara : COL.scura}" stroke="${bordo}" stroke-width="${evidenzia ? 5 : 2}"/>` +
     `<circle cx="${x}" cy="${y}" r="${RAGGIO - 8}" fill="none" stroke="${chiara ? '#d9cfbb' : '#46413c'}" stroke-width="2"/>`;
 }
+const PUNTINI = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] };
 function dadoSvg(x, y, v, spento, opacita) {
   const s = 46, r = 4.6, o = 11;
-  const pos = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] }[v];
+  const pos = PUNTINI[v];
   return `<g opacity="${opacita ?? (spento ? 0.35 : 1)}"><rect x="${x - s / 2}" y="${y - s / 2}" width="${s}" height="${s}" rx="8" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
     pos.map(([a, b]) => `<circle cx="${x + a * o}" cy="${y + b * o}" r="${r}" fill="#2a2724"/>`).join('') + '</g>';
 }
@@ -1080,7 +1236,7 @@ function disegna() {
   const u = ant ? { giocatore: ant.p || 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
   // la mossa dell'avversario resta sulla tavola finché chi è di turno non ha tirato i dadi (o mentre la si rivede)
   const tirato = umano(g.turno) && g.fase === 'muovi' && u && u.giocatore !== g.turno && !ant && !T.ultimaVis;
-  const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || u.auto || ant || REG) ? mossaSvg(u) : ['', ''];
+  const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || u.auto || ant || dueUmani()) ? mossaSvg(u) : ['', ''];
   const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];
   // telaio, panno, vassoio
@@ -1158,7 +1314,7 @@ function disegna() {
   // nel riesame: i dadi della mossa che stai guardando
   if (esame && esame.dadi) { const ex = (esame.giocatore === 1 ? LX : RX) + 3 * PW; o.push(dadoSvg(ex - 30, CY, Math.max(...esame.dadi)), dadoSvg(ex + 30, CY, Math.min(...esame.dadi))); }
   // dadi dell'ultimo tiro dell'avversario, in trasparenza, sul suo lato
-  if (u && !ant && !tirato && !cuboOfferto() && u.dadi && u.giocatore !== g.turno && g.fase !== 'fine' && (REG || (g.turno === 0 && u.giocatore === 1))) {
+  if (u && !ant && !tirato && !cuboOfferto() && u.dadi && u.giocatore !== g.turno && g.fase !== 'fine' && (dueUmani() || (g.turno === 0 && u.giocatore === 1))) {
     const ux = (u.giocatore === 1 ? LX : RX) + 3 * PW;
     o.push(dadoSvg(ux - 30, CY, u.dadi[0], false, 0.5), dadoSvg(ux + 30, CY, u.dadi[1], false, 0.5));
   }
@@ -1199,11 +1355,52 @@ function disegna() {
 function disegnaInfo(b) {
   if (REG) { Registra.info(b); return; }
   const m = S.match;
-  $('sottotitolo').textContent = (T.motorePronto ? '' : 'Carico il motore… · ') + `Bot: ${nomeLivello(S.imp.livello)}` + (S.imp.tutor ? ' · tutor attivo' : '');
+  const e0 = esc(etichetta(0)), e1 = esc(etichetta(1));
+  $('sottotitolo').textContent = (T.motorePronto ? '' : 'Carico il motore… · ') + (persone() ? `${nomeDi(0)} (in basso) – ${nomeDi(1)}` : `Bot: ${nomeLivello(S.imp.livello)}`) +
+    (S.imp.tutor ? ' · tutor attivo' : '') + (aMano() ? ' · dadi a mano' : '');
   $('punteggio').innerHTML = m.lunghezza
-    ? `Match a ${m.lunghezza}: <b>tu ${m.punteggio[0]}</b> · <b>bot ${m.punteggio[1]}</b>${m.crawford ? ' (Crawford)' : ''}`
-    : `Money: <b>tu ${S.sessione[0]}</b> · <b>bot ${S.sessione[1]}</b>`;
-  if (b) $('pip').textContent = `Pip: tu ${R.pip(b, 0)} · bot ${R.pip(b, 1)}`;
+    ? `Match a ${m.lunghezza}: <b>${e0} ${m.punteggio[0]}</b> · <b>${e1} ${m.punteggio[1]}</b>${m.crawford ? ' (Crawford)' : ''}`
+    : `Money: <b>${e0} ${S.sessione[0]}</b> · <b>${e1} ${S.sessione[1]}</b>`;
+  if (b) $('pip').textContent = `Pip: ${etichetta(0)} ${R.pip(b, 0)} · ${etichetta(1)} ${R.pip(b, 1)}`;
+}
+
+// ---------- tastierino dei dadi (dadi a mano; lo usa anche il registratore) ----------
+const facciaDado = n => `<svg viewBox="-20 -20 40 40" aria-label="${n}"><rect x="-17" y="-17" width="34" height="34" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+  PUNTINI[n].map(([a, b]) => `<circle cx="${a * 9}" cy="${b * 9}" r="3.6" fill="#2a2724"/>`).join('') + '</svg>';
+// primo: la faccia già toccata (o null); due tocchi danno il tiro, la stessa faccia due volte un doppio
+function tastierinoDadi(titolo, primo) {
+  return `<div class="tastierino"><div class="tastierino-titolo">${titolo}` +
+    `<span class="muted">${primo ? ` · primo dado: ${primo} <button type="button" class="link" data-azzera="1">cambia</button>` : ' · tocca due facce (per un doppio la stessa due volte)'}</span></div>` +
+    `<div class="facce">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" data-dado="${n}" class="${primo === n ? 'on' : ''}">${facciaDado(n)}</button>`).join('')}</div></div>`;
+}
+// Sotto la tavola: il tastierino quando servono i dadi a mano, e «Indietro» / «Termina partita» / «Correggi i dadi».
+function disegnaPannello() {
+  const g = S.g, pan = $('pannello');
+  if (!pan) return;
+  let html = '';
+  const nome = p => esc(persone() ? nomeDi(p) : p === 0 ? 'Tu' : 'Bot');
+  if (g && !T.esame && aMano()) {
+    if (g.fase === 'apertura') {
+      html = `<div class="card"><div class="tastierino-titolo">Tiro d'apertura: chi inizia?</div>` +
+        `<div class="seg">${[0, 1].map(p => `<button type="button" data-inizia="${p}" class="${g.inizia === p ? 'on' : ''}">${nome(p)}</button>`).join('')}</div>` +
+        tastierinoDadi("Dadi del tiro d'apertura", T.dadoPrimo) + '</div>';
+    } else if (g.fase === 'dadi' || (g.fase === 'preTiro' && umano(g.turno) && !g.auto)) {
+      const titolo = persone() ? `Dadi di ${esc(nomeDi(g.turno))}` : g.turno === 0 ? 'I tuoi dadi' : 'Dadi del bot';
+      html = `<div class="card">${tastierinoDadi(titolo, T.dadoPrimo)}</div>`;
+    }
+  }
+  if (g && !T.esame) {
+    const sec = [];
+    const dis = puoAnnullare() ? '' : ' disabled';
+    if (persone()) {
+      sec.push(`<button type="button" class="ghost" data-a="indietro"${dis}>↶ Indietro</button>`);
+      if (g.fase !== 'fine') sec.push(`<button type="button" class="ghost" data-a="termina"${T.occupato ? ' disabled' : ''}>Termina partita…</button>`);
+    } else if (aMano() && g.annulla && g.annulla.length && g.fase !== 'fine') {
+      sec.push(`<button type="button" class="ghost" data-a="indietro"${dis} title="Torna all'ultimo inserimento dei dadi (anche se il bot ha già mosso)">↶ Correggi i dadi</button>`);
+    }
+    if (sec.length) html += `<div class="riga-secondaria">${sec.join('')}</div>`;
+  }
+  pan.innerHTML = html;
 }
 
 function disegnaAzioni() {
@@ -1211,28 +1408,34 @@ function disegnaAzioni() {
   const g = S.g, box = $('azioni');
   const bottoni = [];
   const btn = (testo, azione, cls = '', disab = false) => bottoni.push(`<button class="${cls}" data-a="${azione}"${disab ? ' disabled' : ''}>${testo}</button>`);
+  const P = persone(), n = p => esc(nomeDi(p));
   if (!g) btn('Nuova partita', 'nuova', 'primary');
   else if (T.esame && g.fase !== 'fine') btn('◀ Torna alla partita', 'torna', 'primary');
   else if (g.fase === 'fine') { btn(T.esame ? '◀ Riepilogo' : 'Riepilogo', 'riepilogo', 'ghost'); btn(S.match.finito ? 'Nuovo match…' : 'Prossima partita', 'avanti', 'primary'); }
   else if (g.auto) btn('■ Fermati: gioco io', 'ferma', 'primary');
-  else if (g.fase === 'risposta' && g.turno === 1) { btn('Passa', 'passa', 'ghost'); btn('Accetta', 'accetta', 'primary'); }
+  else if (g.fase === 'apertura' || g.fase === 'dadi') { /* si usa il tastierino qui sotto */ }
+  else if (g.fase === 'risposta' && umano(1 - g.turno)) { btn(P ? `${n(1 - g.turno)} passa` : 'Passa', 'passa', 'ghost'); btn(P ? `${n(1 - g.turno)} accetta` : 'Accetta', 'accetta', 'primary'); }
   else if (g.fase === 'revisione') btn('▶ Gioca il bot', 'via', 'primary');
-  else if (g.turno === 0 && g.fase === 'preTiro' && puoRaddoppiare(0)) { btn(`Raddoppia a ${g.cubo * 2}`, 'raddoppia', 'ghost', T.occupato); btn('Tira i dadi', 'tira', 'primary', T.occupato); }
-  else if (g.turno === 0 && g.fase === 'preTiro') btn('Tira i dadi', 'tira', 'primary', T.occupato);
-  else if (g.turno === 0 && g.fase === 'muovi' && T.legali && T.legali.lunghezza) {
+  else if (umano(g.turno) && g.fase === 'preTiro') {
+    if (puoRaddoppiare(g.turno)) btn(`${P ? `${n(g.turno)} raddoppia` : 'Raddoppia'} a ${g.cubo * 2}`, 'raddoppia', 'ghost', T.occupato);
+    if (!aMano()) btn('Tira i dadi', 'tira', 'primary', T.occupato);
+  } else if (umano(g.turno) && g.fase === 'muovi' && T.legali && T.legali.lunghezza) {
     btn('Annulla', 'annulla', 'ghost', !T.passi.length || T.occupato);
     btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || T.occupato);
-  } else btn(g.turno === 1 ? 'Gioca il bot…' : 'Attendi…', 'niente', 'ghost', true);
+  } else btn(g.turno === 1 && !P ? 'Gioca il bot…' : 'Attendi…', 'niente', 'ghost', true);
   box.innerHTML = bottoni.join('');
-  const decidoIo = g && !g.auto && ((g.turno === 0 && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(0)))) || g.fase === 'risposta');
+  disegnaPannello();
+  const decidoIo = g && !g.auto && !T.esame && ((umano(g.turno) && (g.fase === 'muovi' || (g.fase === 'preTiro' && puoRaddoppiare(g.turno)))) || (g.fase === 'risposta' && umano(1 - g.turno)));
   if ($('btnSuggerimento')) $('btnSuggerimento').disabled = !decidoIo || T.occupato;
   if ($('btnAuto')) {
-    $('btnAuto').hidden = !g || g.auto || g.fase === 'fine' || !!T.esame;
+    $('btnAuto').hidden = !g || P || g.auto || g.fase === 'fine' || !!T.esame;
     $('btnAuto').disabled = T.occupato && g && g.turno === 0;
   }
   const u = g && g.ultima;
   if (!$('btnRivedi')) return;
-  $('btnRivedi').hidden = !!T.esame || !!(g && g.auto) || !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
+  const rivedi = g && !g.auto && !T.esame && umano(g.turno) && ['preTiro', 'dadi', 'muovi'].includes(g.fase) && u && u.giocatore !== g.turno && u.passi.length && u.bPrima && !T.passi.length;
+  $('btnRivedi').hidden = !rivedi;
+  $('btnRivedi').textContent = P && u ? `↺ Rivedi la mossa di ${nomeDi(u.giocatore)}` : '↺ Rivedi la mossa del bot';
   $('btnRivedi').disabled = T.occupato;
 }
 
@@ -1285,10 +1488,18 @@ function aggiornaElo() {
 }
 document.addEventListener('elo-cambiato', aggiornaElo);
 
-function mostraFine() {
+async function mostraFine() {
   if (REG) { Registra.mostraFine(); return; }
   const g = S.g;
   if (!g || g.fase !== 'fine') return;
+  // il riepilogo aspetta le analisi delle ultime decisioni
+  if (T.inCorso.size) {
+    const testo = $('messaggio').textContent;
+    await attendiAnalisi(n => messaggio(`${testo} Analisi in corso: ancora ${n} decision${n === 1 ? 'e' : 'i'}…`));
+    if (S.g !== g || g.fase !== 'fine') return;
+    messaggio(testo);
+  }
+  if (persone()) { mostraFineDue(); return; }
   const vinto = g.vincitore === 0;
   const tipo = g.modo === 'passa' ? (vinto ? 'il bot ha passato il raddoppio' : 'hai passato il raddoppio') : ['', 'partita semplice', 'gammon', 'backgammon'][g.valore];
   // le decisioni del pilota automatico non sono tue: non contano negli errori né nel rating
@@ -1337,29 +1548,149 @@ function mostraFine() {
   if (!$('dlgFine').open) { $('dlgFine').returnValue = ''; $('dlgFine').showModal(); }
 }
 
+// Scheda di un giocatore nel riepilogo a due (anche nel registratore): decisioni, errore, tasso e rating stimato.
+// titolo: HTML già protetto; n: lunghezza del match per la formula del rating (7 per il money).
+function schedaGiocatore(val, titolo, n = 7) {
+  const mosse = val.filter(v => v.tipo === 'mossa'), cubi = val.filter(v => v.tipo !== 'mossa');
+  const somma = a => a.reduce((x, v) => x + v.errore, 0);
+  const tot = somma(val);
+  const tasso = val.length ? (tot / val.length) * 1000 : 0;
+  const r = mosse.length >= 10 ? ratingStimato(somma(mosse) / mosse.length, cubi.length ? somma(cubi) / cubi.length : 0, n) : null;
+  return `<div class="scheda-giocatore"><div class="nome-giocatore">${titolo}</div>` +
+    (val.length ? `<div>Decisioni valutate: <b>${val.length}</b></div><div>Errore totale: <b>${num(-tot)}</b></div>` +
+      `<div>Tasso d'errore: <b>${tasso.toFixed(1).replace('.', ',')}</b> <span class="muted">(${valutaLivello(tasso)})</span></div>` +
+      `<div>Rating stimato: <b>${r === null ? 'servono 10 mosse' : mostraRating(r)}</b></div>` : '<div class="muted">Nessuna decisione valutata.</div>') + '</div>';
+}
+const TIPI_VITTORIA = ['', 'partita semplice', 'gammon', 'backgammon'];
+// Riepilogo di una partita tra due persone: gnubg giudica entrambi; l'Elo personale non cambia.
+function mostraFineDue() {
+  const g = S.g, m = S.match;
+  const nome = p => esc(nomeDi(p));
+  const tipo = g.modo === 'passa' ? `${nome(1 - g.vincitore)} ha passato il raddoppio` : g.modo === 'abbandono' ? `abbandono: ${TIPI_VITTORIA[g.valore]}` : TIPI_VITTORIA[g.valore];
+  const n = m.lunghezza || 7;
+  const valutate = p => g.storia.filter(v => v.giocatore === p && typeof v.errore === 'number' && !v.irrilevante);
+  let html = `<h3>${nome(g.vincitore)} vince ${g.punti} punt${g.punti === 1 ? 'o' : 'i'}</h3><p class="muted">${tipo}${g.cubo > 1 ? `, cubo a ${g.cubo}` : ''}.`;
+  if (m.lunghezza) html += ` Match a ${m.lunghezza}: ${nome(0)} ${m.punteggio[0]}, ${nome(1)} ${m.punteggio[1]}.${m.finito ? ` <b>Match vinto da ${nome(m.punteggio[0] >= m.lunghezza ? 0 : 1)}!</b>` : ''}`;
+  else html += ` Money: ${nome(0)} ${S.sessione[0]}, ${nome(1)} ${S.sessione[1]}.`;
+  html += '</p>';
+  html += `<div class="due-giocatori">${[0, 1].map(p => schedaGiocatore(valutate(p), nome(p) + (p === g.vincitore ? ' 🏆' : ''), n)).join('')}</div>`;
+  // nel match: errori sommati partita dopo partita, per il rating stimato su tutto il match
+  if (m.lunghezza) {
+    if (!g.statContata) {
+      m.errDue = m.errDue || [0, 1].map(() => ({ mosse: 0, errMosse: 0, cubi: 0, errCubi: 0 }));
+      for (const p of [0, 1]) {
+        const val = valutate(p), mv = val.filter(v => v.tipo === 'mossa'), cv = val.filter(v => v.tipo !== 'mossa');
+        const e = m.errDue[p];
+        e.mosse += mv.length; e.errMosse += mv.reduce((x, v) => x + v.errore, 0);
+        e.cubi += cv.length; e.errCubi += cv.reduce((x, v) => x + v.errore, 0);
+      }
+      g.statContata = true;
+      salva();
+    }
+    const tutte = m.errDue.reduce((x, e) => x + e.mosse, 0) > valutate(0).concat(valutate(1)).filter(v => v.tipo === 'mossa').length;
+    if (tutte) {
+      const rm = e => (e.mosse >= 10 ? mostraRating(ratingStimato(e.errMosse / e.mosse, e.cubi ? e.errCubi / e.cubi : 0, n)) : 'servono 10 mosse');
+      html += `<p>Su tutto il match finora, rating stimato: <b>${nome(0)} ${rm(m.errDue[0])}</b> · <b>${nome(1)} ${rm(m.errDue[1])}</b>.</p>`;
+    }
+  }
+  html += '<p class="muted" style="margin:0">Partita tra due persone: il tuo Elo non cambia.</p>';
+  html += '<button class="ghost block" type="button" data-fine="tutta" style="margin-top:10px">Rivedi tutta la partita, mossa per mossa</button>';
+  // errori di ciascuno, dal più grave
+  const rivedibili = [];
+  for (const p of [0, 1]) {
+    const errori = valutate(p).filter(v => v.errore >= 0.04).sort((a, b) => b.errore - a.errore);
+    html += `<h4 class="titolo-errori">Errori di ${nome(p)} (${errori.length})</h4>`;
+    if (!errori.length) { html += '<p class="muted">Nessun errore significativo.</p>'; continue; }
+    html += '<ul class="errori-partita">' + errori.map(v => {
+      const rivedibile = v.bPrima && (v.righe || v.c);
+      const k = rivedibile ? rivedibili.push(g.storia.indexOf(v)) - 1 : -1;
+      const gz = giudizio(v.errore);
+      const cosa = v.tipo === 'mossa' ? `Dadi ${dt(v.dadi)}: ${mossaHtml(v.notazione)}, meglio ${mossaHtml(v.migliore)}${v.perche && v.perche[0] ? ` <span class="muted">(${esc(v.perche[0])})</span>` : ''}`
+        : v.tipo === 'risposta' ? `Risposta al raddoppio: giusto <b>${esc(v.corretta)}</b>` : `Cubo: giusto <b>${esc(v.corretta)}</b>`;
+      return `<li${k >= 0 ? ` class="cliccabile" data-k="${k}"` : ''}><span class="etichetta ${gz.cls}">${gz.etichetta} ${num(-v.errore)}</span> ${cosa}</li>`;
+    }).join('') + '</ul>';
+  }
+  $('fineCorpo').innerHTML = html;
+  T.rivedibili = rivedibili;
+  $('btnAvanti').textContent = m.finito ? 'Nuovo match…' : 'Prossima partita';
+  if (!$('dlgFine').open) { $('dlgFine').returnValue = ''; $('dlgFine').showModal(); }
+}
+
+// ---------- termina a tavolino (due persone): abbandono o accordo ----------
+const TERMINA = { chi: 0, tipo: 1 };
+function apriTermina() {
+  const g = S.g;
+  if (REG || !persone() || !g || g.fase === 'fine' || T.occupato) return;
+  TERMINA.chi = g.turno === null || g.turno === undefined ? 0 : g.turno;
+  TERMINA.tipo = 1;
+  disegnaTermina();
+  $('dlgTermina').returnValue = '';
+  $('dlgTermina').showModal();
+}
+function disegnaTermina() {
+  const cubo = S.g.cubo;
+  $('terminaChi').innerHTML = [0, 1].map(p => `<button type="button" data-chi="${p}" class="${TERMINA.chi === p ? 'on' : ''}">${esc(nomeDi(p))}</button>`).join('');
+  $('terminaTipo').innerHTML = [[1, 'Semplice'], [2, 'Gammon'], [3, 'Backgammon']].map(([v, l]) => `<button type="button" data-tipo="${v}" class="${TERMINA.tipo === v ? 'on' : ''}">${l}</button>`).join('');
+  const jacoby = !S.match.lunghezza && cubo === 1 && TERMINA.tipo > 1;
+  const pt = (jacoby ? 1 : TERMINA.tipo) * cubo;
+  $('terminaPunti').textContent = `${nomeDi(TERMINA.chi)} vince ${pt} punt${pt === 1 ? 'o' : 'i'}` + (jacoby ? ' (regola Jacoby: senza cubo girato vale come partita semplice)' : cubo > 1 ? ` (${TERMINA.tipo} × cubo a ${cubo})` : '');
+}
+su('terminaChi', 'click', e => { if (REG) return; const b = e.target.closest('[data-chi]'); if (b) { TERMINA.chi = +b.dataset.chi; disegnaTermina(); } });
+su('terminaTipo', 'click', e => { if (REG) return; const b = e.target.closest('[data-tipo]'); if (b) { TERMINA.tipo = +b.dataset.tipo; disegnaTermina(); } });
+su('dlgTermina', 'close', () => {
+  if (REG || $('dlgTermina').returnValue !== 'ok' || !S.g || S.g.fase === 'fine' || !persone()) return;
+  istantanea();
+  info(`Partita chiusa a tavolino: vince ${nomeDi(TERMINA.chi)}.`);
+  fineGioco(TERMINA.chi, TERMINA.tipo, 'abbandono');
+});
+
 // ---------- impostazioni ----------
+const IMP = { dadi: 'auto' }; // scelta dei dadi nella finestra, applicata alla chiusura
+function disegnaImpDadi() { for (const b of $('impDadi').querySelectorAll('button')) b.classList.toggle('on', b.dataset.d === IMP.dadi); }
 function apriImpostazioni() {
   $('impLivello').innerHTML = Object.keys(LIVELLI).map(k => `<option value="${k}">${nomeLivello(k)}</option>`).join('');
   $('impLivello').value = S.imp.livello;
   $('impTutor').checked = S.imp.tutor;
   $('impPausa').checked = S.imp.pausa !== false;
   if ($('impStorico')) $('impStorico').checked = S.imp.storico !== false;
+  IMP.dadi = S.imp.dadi === 'mano' ? 'mano' : 'auto';
+  disegnaImpDadi();
+  // tra due persone: niente livello né pausa del bot, e il tutor giudica entrambi
+  $('impPerBot').hidden = persone();
+  $('impPerBotPausa').hidden = persone();
+  $('impTutorTesto').textContent = persone() ? 'Il tutor giudica le mosse e i cubi di entrambi durante la partita (a fine partita l\'analisi c\'è comunque)' : 'Il tutor valuta le mie mosse e i miei cubi';
   $('dlgImpostazioni').showModal();
 }
+su('impDadi', 'click', e => { const b = e.target.closest('button[data-d]'); if (b) { IMP.dadi = b.dataset.d; disegnaImpDadi(); } });
 su('dlgImpostazioni', 'close', () => {
+  const primaAMano = aMano();
   S.imp.livello = $('impLivello').value;
   S.imp.tutor = $('impTutor').checked;
   S.imp.pausa = $('impPausa').checked;
   if ($('impStorico')) S.imp.storico = $('impStorico').checked;
+  S.imp.dadi = IMP.dadi;
   salva();
   disegnaTutor();
   disegna();
+  if (primaAMano !== aMano()) cambioDadi();
 });
+// Dadi cambiati a partita in corso: se si aspettavano i dadi a mano e ora sono automatici, si tira subito.
+function cambioDadi() {
+  const g = S.g;
+  T.dadoPrimo = null;
+  if (!g || T.occupato) { disegna(); return; }
+  if (g.fase === 'dadi' && !aMano()) lanciaDadi();
+  else if (g.fase === 'apertura' && !aMano()) tiroApertura();
+  else if (g.fase === 'preTiro' && umano(g.turno) && !g.auto) { messaggioTurno(); disegna(); }
+}
 
 // ---------- nuovo match: money o match a punti ----------
 const LUNGHEZZE = [1, 3, 5, 7, 9, 11, 13, 15, 17, 21, 25];
-const SCELTA = { tipo: 'money', punti: 5 };
+const SCELTA = { tipo: 'money', punti: 5, contro: 'bot' };
 function disegnaNuovo() {
+  for (const b of $('nuovoContro').querySelectorAll('button')) b.classList.toggle('on', b.dataset.c === SCELTA.contro);
+  $('nuovoPerUmani').hidden = SCELTA.contro !== 'umano';
+  $('nuovoPerBot').hidden = SCELTA.contro !== 'bot';
   for (const b of $('nuovoTipo').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === SCELTA.tipo);
   $('nuovoPunti').innerHTML = LUNGHEZZE.map(n => `<button type="button" data-n="${n}" class="${n === SCELTA.punti ? 'on' : ''}">${n}</button>`).join('');
   $('nuovoPerMatch').hidden = SCELTA.tipo !== 'match';
@@ -1370,10 +1701,15 @@ function apriNuovo() {
   SCELTA.punti = S.imp.lunghezza || SCELTA.punti;
   $('nuovoLivello').innerHTML = Object.keys(LIVELLI).map(k => `<option value="${k}">${nomeLivello(k)}</option>`).join('');
   $('nuovoLivello').value = S.imp.livello;
+  SCELTA.contro = S.imp.avversario === 'umano' ? 'umano' : 'bot';
+  const mioNome = typeof Elo !== 'undefined' && Elo.nome ? Elo.nome() : '';
+  const nomi = S.imp.nomi || [mioNome || NOMI_PRED[0], NOMI_PRED[1]];
+  $('nuovoNome0').value = nomi[0]; $('nuovoNome1').value = nomi[1];
   disegnaNuovo();
   $('dlgNuovo').returnValue = '';
   $('dlgNuovo').showModal();
 }
+su('nuovoContro', 'click', e => { const b = e.target.closest('button[data-c]'); if (b) { SCELTA.contro = b.dataset.c; disegnaNuovo(); } });
 su('nuovoTipo', 'click', e => { const b = e.target.closest('button[data-t]'); if (b) { SCELTA.tipo = b.dataset.t; disegnaNuovo(); } });
 su('nuovoPunti', 'click', e => { const b = e.target.closest('button[data-n]'); if (b) { SCELTA.punti = +b.dataset.n; disegnaNuovo(); } });
 su('dlgNuovo', 'close', () => {
@@ -1382,7 +1718,9 @@ su('dlgNuovo', 'close', () => {
   const inCorso = (S.g && S.g.fase !== 'fine') || (m.lunghezza && !m.finito && (m.punteggio[0] || m.punteggio[1]));
   if (inCorso && !confirm(m.lunghezza ? 'Abbandonare il match in corso?' : 'Abbandonare la partita in corso?')) return;
   S.imp.lunghezza = SCELTA.tipo === 'match' ? SCELTA.punti : 0;
-  S.imp.livello = $('nuovoLivello').value;
+  S.imp.avversario = SCELTA.contro;
+  if (SCELTA.contro === 'umano') S.imp.nomi = [0, 1].map(p => ($(`nuovoNome${p}`).value.trim() || NOMI_PRED[p]).slice(0, 24));
+  else S.imp.livello = $('nuovoLivello').value;
   S.match = matchNuovo(S.imp.lunghezza);
   S.sessione = [0, 0];
   salva();
@@ -1486,7 +1824,7 @@ tavola.addEventListener('pointerup', e => {
   if (g && !T.occupato && sulCuboOfferto(p.x, p.y)) { if (REG) Registra.comandi.accettaR(); else rispondi(true); return; }
   if (g && !T.occupato && !T.esame && !REG) {
     if (g.fase === 'revisione') { via(); return; }
-    if (g.turno === 0 && g.fase === 'preTiro') { tira(); return; }
+    if (umano(g.turno) && g.fase === 'preTiro' && !aMano()) { tiraUmano(); return; }
   }
   if (sulDadi(p.x, p.y)) { toccaDadi(); return; }
   tocca(zonaToccata(p.x, p.y));
@@ -1496,6 +1834,14 @@ su('btnRivedi', 'click', rivediMossaBot);
 su('fineCorpo', 'click', e => {
   if (REG && Registra.clicRiepilogo(e)) return;
   if (e.target.closest('[data-elo]')) { Elo.apri(); return; }
+  if (e.target.closest('[data-fine="tutta"]')) { // due persone: tutta la partita, dalla prima mossa
+    const lista = righeStoria().filter(r => r.rivedibile).map(r => r.i);
+    if (!lista.length) return;
+    $('dlgFine').close('esame');
+    apriEsame(lista, 0);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
   const li = e.target.closest('li[data-k]');
   if (!li) return;
   $('dlgFine').close('esame');
@@ -1515,14 +1861,32 @@ su('tutor', 'click', e => {
   if (!tr || !attiva || !rev) return;
   T.anteprima = +tr.dataset.i;
   const r = rev.righe[T.anteprima];
-  info(r.mia ? `Sulla tavola: la mossa ${REG ? 'giocata' : 'tua'}.` : `Sulla tavola: ${r.pos}ª ${r.mossa}${r.pos === 1 ? ' (la migliore)' : ''}.`);
+  info(r.mia ? `Sulla tavola: la mossa ${dueUmani() ? 'giocata' : rev.giocatore === 1 ? 'del bot' : 'tua'}.` : `Sulla tavola: ${r.pos}ª ${r.mossa}${r.pos === 1 ? ' (la migliore)' : ''}.`);
   disegna(); disegnaTutor();
 });
+const AZIONI = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira: tiraUmano, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo, ferma: fermaAuto, indietro, termina: apriTermina };
 su('azioni', 'click', e => {
   const a = e.target.closest('button')?.dataset.a;
-  const azioni = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo, ferma: fermaAuto };
-  const f = (REG && Registra.comandi[a]) || azioni[a];
+  const f = (REG && Registra.comandi[a]) || AZIONI[a];
   if (f) f();
+});
+// tastierino dei dadi e riga sotto (nel registratore il pannello lo gestisce registra.js)
+su('pannello', 'click', e => {
+  if (REG) return;
+  const el = e.target.closest('button');
+  const g = S.g;
+  if (!el || el.disabled || !g) return;
+  if (el.dataset.a) { const f = AZIONI[el.dataset.a]; if (f) f(); return; }
+  if (el.dataset.inizia !== undefined) { if (g.fase === 'apertura') { g.inizia = +el.dataset.inizia; salva(); disegnaPannello(); } return; }
+  if (el.dataset.azzera) { T.dadoPrimo = null; disegnaPannello(); return; }
+  if (el.dataset.dado) {
+    const n = +el.dataset.dado;
+    if (T.dadoPrimo === null) { T.dadoPrimo = n; disegnaPannello(); return; }
+    const d = [T.dadoPrimo, n];
+    T.dadoPrimo = null;
+    inserisciDadi(d);
+    disegnaPannello();
+  }
 });
 su('btnSuggerimento', 'click', suggerimento);
 su('btnAuto', 'click', avviaAuto);
@@ -1554,10 +1918,17 @@ function riprendi() {
   const g = S.g;
   disegnaTutor();
   if (!g) { nuovaPartita(); return; }
+  riprendiFase();
+}
+// Rimette in moto la partita dalla fase salvata (all'apertura della pagina e dopo «Indietro»).
+function riprendiFase() {
+  const g = S.g;
   switch (g.fase) {
+    case 'apertura': if (!aMano()) { tiroApertura(); break; } messaggioApertura(); disegna(); break;
+    case 'dadi': if (!aMano()) { lanciaDadi(); break; } messaggioDadi(); disegna(); break;
     case 'muovi': preparaMossa(); break;
     case 'preTiro': iniziaTurno(); break;
-    case 'risposta': if (g.auto) { rispostaAuto(); break; } preparaRisposta(null); messaggio(`Il bot raddoppia a ${g.cubo * 2}: tocca il cubo per accettare, oppure Accetta / Passa.`); disegna(); break;
+    case 'risposta': if (g.auto) { rispostaAuto(); break; } preparaRisposta(null); messaggioRisposta(); disegna(); break;
     case 'revisione': messaggio('Guarda il giudizio del tutor, poi tocca la tavola per far giocare il bot.'); disegna(); break;
     default: disegna(); messaggio('Partita finita.');
   }

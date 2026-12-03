@@ -1,6 +1,6 @@
 /* global S, T, R, Motore, GnubgParse, PLY_TUTOR, $, su, esc, dt, messaggio, info, disegna, disegnaTutor, salva, sicuro,
    contesto, puoRaddoppiare, preparaMossa, mossaCompleta, apriEsame, chiudiEsame, giudizio, num, mossaHtml,
-   ratingStimato, mostraRating, valutaLivello */
+   ratingStimato, schedaGiocatore, tastierinoDadi */
 'use strict';
 // Registrazione e analisi delle partite giocate dal vivo (Claudio e Roberto), collegata alla Cassa.
 // Si inseriscono i dadi veri e le mosse di entrambi; gnubg analizza in sottofondo e alla fine
@@ -305,18 +305,8 @@ const Registra = (() => {
 
   // ---------- riepilogo ----------
   const decisioniValutate = (g, p) => g.storia.filter(v => v.giocatore === p && typeof v.errore === 'number' && !v.irrilevante);
-  function scheda(g, p) {
-    const val = decisioniValutate(g, p);
-    const mosse = val.filter(v => v.tipo === 'mossa'), cubi = val.filter(v => v.tipo !== 'mossa');
-    const somma = a => a.reduce((x, v) => x + v.errore, 0);
-    const tot = somma(val);
-    const tasso = val.length ? (tot / val.length) * 1000 : 0;
-    const r = mosse.length >= 10 ? ratingStimato(somma(mosse) / mosse.length, cubi.length ? somma(cubi) / cubi.length : 0) : null;
-    return `<div class="scheda-giocatore"><div class="nome-giocatore">${esc(nome(p))}${p === g.vincitore ? ' 🏆' : ''}</div>` +
-      (val.length ? `<div>Decisioni valutate: <b>${val.length}</b></div><div>Errore totale: <b>${num(-tot)}</b></div>` +
-        `<div>Tasso d'errore: <b>${tasso.toFixed(1).replace('.', ',')}</b> <span class="muted">(${valutaLivello(tasso)})</span></div>` +
-        `<div>Rating stimato: <b>${r === null ? 'servono 10 mosse' : mostraRating(r)}</b></div>` : '<div class="muted">Nessuna decisione valutata.</div>') + '</div>';
-  }
+  // la scheda è la stessa del Tutor tra due persone (app.js)
+  const scheda = (g, p) => schedaGiocatore(decisioniValutate(g, p), esc(nome(p)) + (p === g.vincitore ? ' 🏆' : ''));
   function elencoRivedibili(g) {
     // in ordine di partita: mosse (anche obbligate) e decisioni di cubo con analisi
     return g.storia.map((v, i) => [v, i]).filter(([v]) => v.bPrima && ((v.tipo === 'mossa') || (v.c && !v.irrilevante))).map(([, i]) => i);
@@ -445,16 +435,8 @@ const Registra = (() => {
   }
 
   // ---------- interfaccia sotto la tavola ----------
-  const faccia = n => {
-    const pos = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] }[n];
-    return `<svg viewBox="-20 -20 40 40" aria-label="${n}"><rect x="-17" y="-17" width="34" height="34" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
-      pos.map(([a, b]) => `<circle cx="${a * 9}" cy="${b * 9}" r="3.6" fill="#2a2724"/>`).join('') + '</svg>';
-  };
-  function tastierino(titolo) {
-    return `<div class="tastierino"><div class="tastierino-titolo">${titolo}` +
-      `<span class="muted">${dadoPrimo ? ` · primo dado: ${dadoPrimo} <button type="button" class="link" data-azzera="1">cambia</button>` : ' · tocca due facce (per un doppio la stessa due volte)'}</span></div>` +
-      `<div class="facce">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" data-dado="${n}" class="${dadoPrimo === n ? 'on' : ''}">${faccia(n)}</button>`).join('')}</div></div>`;
-  }
+  // tastierino comune con i dadi a mano del Tutor (app.js)
+  const tastierino = titolo => tastierinoDadi(titolo, dadoPrimo);
   function htmlSetup() {
     const gior = giornata();
     const pl = (cassa() || {}).players || { a: 'Claudio', b: 'Roberto' };

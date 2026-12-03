@@ -37,6 +37,7 @@
     <div class="azioni" id="azioni"></div>
     <div id="messaggio" aria-live="polite"></div>
     <div class="riga-info"><span id="info" class="muted"></span><button id="btnRivedi" class="link" hidden>↺ Rivedi la mossa del bot</button><button id="btnAuto" class="link" hidden title="Il motore finisce la partita al posto tuo (mosse e cubo) a livello Extreme; puoi fermarlo quando vuoi">🤖 Finisci in automatico</button></div>
+    <div id="pannello"></div>
   </div>
   <div class="colonna-tutor">
     <section class="card" id="cardTutor">
@@ -54,11 +55,19 @@
   <form method="dialog">
     <div class="corpo">
       <h3>Impostazioni</h3>
-      <label class="f" for="impLivello">Livello dell'avversario</label>
-      <select id="impLivello"></select>
-      <p class="nota" style="margin-top:6px">Rating stile FIBS (l'Elo del backgammon: 1500 = giocatore medio), stimato misurando gli errori di ogni livello contro gnubg a 3-ply.</p>
-      <label class="check"><input type="checkbox" id="impTutor"> Il tutor valuta le mie mosse e i miei cubi</label>
-      <label class="check"><input type="checkbox" id="impPausa"> Dopo la mia mossa aspetta il mio «via» prima che giochi il bot</label>
+      <div id="impPerBot">
+        <label class="f" for="impLivello">Livello dell'avversario</label>
+        <select id="impLivello"></select>
+        <p class="nota" style="margin-top:6px">Rating stile FIBS (l'Elo del backgammon: 1500 = giocatore medio), stimato misurando gli errori di ogni livello contro gnubg a 3-ply.</p>
+      </div>
+      <label class="f">Dadi</label>
+      <div class="seg" id="impDadi">
+        <button type="button" data-d="auto">Tiro automatico</button>
+        <button type="button" data-d="mano">Dadi a mano</button>
+      </div>
+      <p class="nota" style="margin-top:6px">Con i dadi a mano scegli tu le due facce di ogni tiro (doppi compresi), per entrambi i giocatori, bot compreso, e anche nel tiro d'apertura: per giocare con dadi veri o ricopiare una partita che stai guardando. Vale dal prossimo tiro.</p>
+      <label class="check"><input type="checkbox" id="impTutor"> <span id="impTutorTesto">Il tutor valuta le mie mosse e i miei cubi</span></label>
+      <label class="check" id="impPerBotPausa"><input type="checkbox" id="impPausa"> Dopo la mia mossa aspetta il mio «via» prima che giochi il bot</label>
       <label class="check"><input type="checkbox" id="impStorico"> Mostra la lista delle mosse a sinistra (solo su schermi larghi)</label>
       <p class="nota">Il livello si può cambiare anche a match in corso; money o match si scelgono con «Nuovo match». Il motore è
         <a href="https://www.gnu.org/software/gnubg/" target="_blank" rel="noopener">GNU Backgammon</a>
@@ -75,6 +84,19 @@
   <form method="dialog">
     <div class="corpo">
       <h3>Nuovo match</h3>
+      <label class="f" style="margin-top:0">Contro</label>
+      <div class="seg" id="nuovoContro">
+        <button type="button" data-c="bot">Il bot</button>
+        <button type="button" data-c="umano">Due persone</button>
+      </div>
+      <div id="nuovoPerUmani">
+        <label class="f" for="nuovoNome0">In basso (pedine chiare)</label>
+        <input id="nuovoNome0" type="text" maxlength="24" autocomplete="off">
+        <label class="f" for="nuovoNome1">In alto (pedine scure)</label>
+        <input id="nuovoNome1" type="text" maxlength="24" autocomplete="off">
+        <p class="nota" style="margin-top:8px">Muovete voi entrambi i lati, da soli o in due sullo stesso dispositivo: va bene anche per ricopiare una partita che state guardando (con i dadi a mano, da ⚙︎ Impostazioni). A fine partita gnubg giudica entrambi. Il tuo Elo non cambia.</p>
+      </div>
+      <label class="f">Tipo</label>
       <div class="seg" id="nuovoTipo">
         <button type="button" data-t="money">Money</button>
         <button type="button" data-t="match">Match a punti</button>
@@ -87,12 +109,31 @@
       <div id="nuovoPerMoney">
         <p class="nota" style="margin-top:12px">Partite indipendenti, punti senza limite. Regola Jacoby: gammon e backgammon contano solo se il cubo è stato girato.</p>
       </div>
-      <label class="f" for="nuovoLivello">Avversario</label>
-      <select id="nuovoLivello"></select>
+      <div id="nuovoPerBot">
+        <label class="f" for="nuovoLivello">Avversario</label>
+        <select id="nuovoLivello"></select>
+      </div>
     </div>
     <div class="piede">
       <button value="annulla" class="ghost">Annulla</button>
       <button value="inizia" class="primary">Inizia</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlgTermina">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Termina la partita</h3>
+      <p class="nota" style="margin-top:0">Quando uno abbandona o vi accordate sul risultato senza giocare fino in fondo.</p>
+      <label class="f">Chi vince</label>
+      <div class="seg" id="terminaChi"></div>
+      <label class="f">Tipo di vittoria</label>
+      <div class="seg" id="terminaTipo"></div>
+      <p id="terminaPunti" style="margin:14px 0 0;font-weight:600"></p>
+    </div>
+    <div class="piede">
+      <button value="annulla" class="ghost">Annulla</button>
+      <button value="ok" class="primary">Termina</button>
     </div>
   </form>
 </dialog>
