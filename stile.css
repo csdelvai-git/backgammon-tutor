@@ -112,7 +112,8 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
 /* revisione sul telefono: tavola e pulsante restano in alto, sotto scorre la classifica */
 @media (max-width:899px){
   body.in-revisione .colonna-tavola{position:sticky;top:var(--alt-header,62px);z-index:4;background:var(--bg);padding-top:6px;box-shadow:0 8px 12px -8px rgba(0,0,0,.35)}
-  body.in-revisione .colonna-tavola .punteggio{display:none}
+  body.in-revisione .colonna-tavola .punteggio{font-size:12.5px;margin-bottom:4px}
+  body.in-revisione .colonna-tavola .punteggio b{font-size:14px}
   body.in-revisione #messaggio{font-size:14px;font-weight:500}
 }
 @media (min-width:900px){
