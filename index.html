@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="stile.css">
 </head>
-<body>
+<body class="pagina-gioco">
 <header>
   <div>
     <h1>Backgammon Tutor <span class="versione" data-versione></span></h1>
@@ -34,7 +34,7 @@
       <span id="punteggio" class="tnum"></span>
       <span id="pip" class="muted tnum"></span>
     </div>
-    <svg id="tavola" viewBox="0 0 1000 640" role="img" aria-label="Tavola da backgammon"></svg>
+    <svg id="tavola" viewBox="0 0 1000 640" preserveAspectRatio="none" role="img" aria-label="Tavola da backgammon"></svg>
     <div class="azioni" id="azioni"></div>
     <div id="messaggio" aria-live="polite"></div>
     <div class="riga-info"><span id="info" class="muted"></span><button id="btnRivedi" class="link" hidden>↺ Rivedi la mossa del bot</button><button id="btnAuto" class="link" hidden title="Il motore finisce la partita al posto tuo (mosse e cubo) a livello Extreme; puoi fermarlo quando vuoi">🤖 Finisci in automatico</button></div>

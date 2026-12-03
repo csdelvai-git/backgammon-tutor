@@ -1195,7 +1195,9 @@ function disegna() {
       `<text x="${offerta.x}" y="${CY + 13}" text-anchor="middle" font-size="38" font-weight="800" fill="#2a2724" font-family="system-ui">${g.cubo * 2}</text>` +
       `<text x="${offerta.x}" y="${CY + 64}" text-anchor="middle" font-size="17" font-weight="700" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke" font-family="system-ui">tocca per accettare</text>`);
   } else {
-    o.push(`<rect x="16" y="${cuboY - 24}" width="48" height="48" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+    // bordo dorato quando puoi raddoppiare: toccando il cubo raddoppi
+    const puoi = !esame && !REG && !EXT && g.turno === 0 && g.fase === 'preTiro' && !g.auto && puoRaddoppiare(0);
+    o.push(`<rect x="16" y="${cuboY - 24}" width="48" height="48" rx="7" fill="#fffaf0" stroke="${puoi ? COL.oro : '#6b5c45'}" stroke-width="${puoi ? 5 : 2}"/>` +
       `<text x="40" y="${cuboY + 8}" text-anchor="middle" font-size="22" font-weight="800" fill="#2a2724" font-family="system-ui">${cuboVal === 1 ? 64 : cuboVal}</text>`);
   }
   if (S.match.lunghezza && S.match.crawford) o.push(`<text x="40" y="${CY + 44}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7" font-family="system-ui">Crawford</text>`);
@@ -1212,6 +1214,8 @@ function disegna() {
   svg.innerHTML = o.join('');
   document.body.classList.toggle('in-revisione', g.fase === 'revisione' || !!esame);
   document.body.classList.toggle('partita-finita', g.fase === 'fine');
+  // telefono in orizzontale si vede solo la tavola: i pulsanti compaiono solo per ciò che non si fa con un tocco
+  document.body.classList.toggle('serve-azioni', g.fase === 'fine' || !!esame || !!g.auto || (g.fase === 'risposta' && g.turno === 1));
   disegnaInfo(b);
   disegnaAzioni();
   disegnaStoria();
@@ -1506,6 +1510,8 @@ tavola.addEventListener('pointerup', e => {
   if (g && g.auto && !REG) return; // gioca il pilota automatico: la tavola non risponde
   if (g && !T.occupato && sulCuboOfferto(p.x, p.y)) { if (EXT) EXT.comandi.accettaR(); else rispondi(true); return; }
   if (g && !T.occupato && !T.esame && !REG) {
+    if (!EXT && g.turno === 0 && g.fase === 'preTiro' && puoRaddoppiare(0) && Math.abs(p.x - 40) <= 44 &&
+      Math.abs(p.y - (g.proprietario === -1 ? CY : g.proprietario === 0 ? BOT - 26 : TOP + 26)) <= 44) { raddoppia(); return; }
     if (g.fase === 'revisione') { via(); return; }
     if (g.turno === 0 && g.fase === 'preTiro') { tira(); return; }
   }
