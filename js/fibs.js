@@ -29,12 +29,16 @@ const Fibs = (() => {
   // ---------- stato della connessione e della sala ----------
   let ws = null, leggiRighe = null, analizza = null;
   let credenziali = null; // nome e password dal modulo, solo fino al prompt di login; poi dimenticate
+  // account nuovo: login come guest, «name …», la password due volte, poi bye e login normale.
+  // La password resta in memoria solo fino al login con l'account nuovo.
+  let registrazione = null; // { nome, password, fase: inizio | ospite | nome | password | ripeti | fatto }
   const C = {
     stato: 'spento', // spento | connessione | login | dentro
     nome: null, rating: null, esperienza: null, pronto: false,
     giocatori: new Map(), inviti: new Map(), chat: [], righe: [],
     guardo: null, tavola: null, attendeJoin: false, abbandono: null, testoMossa: null, turno: null,
     allenamentoProssimo: null, loginInviato: false, Mripresa: null, avviso: '',
+    vistaRegistra: false, nuovoAccount: null,
   };
   let M = null;        // match in corso (o quello che stai rivedendo dall'archivio)
   let inAttesa = null; // la mia mossa mandata a FIBS, finché FIBS non la conferma con la tavola
@@ -128,26 +132,37 @@ const Fibs = (() => {
       const { righe, prompt } = leggiRighe(e.data);
       for (const r of righe) { try { suRiga(r); } catch (err) { console.error(err, r); } }
       if (prompt === 'login') suPromptLogin();
+      else if (prompt && registrazione) suPromptRegistrazione(prompt);
     };
     ws.onclose = () => {
       ws = null; credenziali = null;
+      const nuovo = registrazione && registrazione.fase === 'fatto' ? registrazione : null;
+      if (registrazione && !nuovo && aperta) C.avviso = 'La creazione dell\'account si è interrotta: riprova.';
+      registrazione = null;
       const eraDentro = C.stato === 'dentro';
       C.stato = 'spento'; C.guardo = null; C.attendeJoin = false;
       if (!aperta) C.avviso = `Proxy non raggiungibile (${imp.proxy}). Sul Mac avvialo con «node proxy.js» nella cartella fibs-proxy.`;
       else if (eraDentro) C.avviso = 'Connessione con FIBS chiusa.' + (M && !M.finito && M.modo === 'gioco' ? ' Il match resta salvato su FIBS: lo riprendete invitandovi di nuovo.' : '');
       if (M && !M.finito && M.modo === 'gioco') { M.interrotto = true; archivia(); }
       T.occupato = false;
+      // account creato: si rientra subito con il nome e la password appena scelti
+      if (nuovo) { credenziali = { nome: nuovo.nome, password: nuovo.password }; C.nuovoAccount = nuovo.nome; setTimeout(collega, 300); }
       disegnaSala(); if (S.g) disegna();
     };
   }
-  function invia(cmd) {
+  function invia(cmd, segreto = false) {
     if (!ws || ws.readyState !== 1) { C.avviso = 'Non sei collegato a FIBS.'; disegnaSala(); return false; }
     ws.send(cmd + '\r\n');
-    // la riga di login contiene la password: nella console non compare mai
-    console_('> ' + (cmd.startsWith('login ') ? 'login …' : cmd));
+    // la riga di login e le risposte alla domanda della password: nella console la password non compare mai
+    console_('> ' + (segreto ? '••••' : cmd.startsWith('login ') ? 'login …' : cmd));
     return true;
   }
   function suPromptLogin() {
+    if (registrazione) {
+      if (registrazione.fase === 'inizio') { invia('guest'); registrazione.fase = 'ospite'; disegnaSala(); }
+      else fallisciRegistrazione('FIBS non ha accettato la creazione dell\'account: riprova.');
+      return;
+    }
     if (C.loginInviato) { C.avviso = 'FIBS non ha accettato nome e password: riprova.'; C.loginInviato = false; }
     C.stato = 'login';
     if (credenziali) {
@@ -168,6 +183,59 @@ const Fibs = (() => {
     else if (C.stato === 'login') { invia(Clip.login(n, pw)); credenziali = null; C.loginInviato = true; }
     disegnaSala();
   }
+  // ---------- creare un account ----------
+  function registra(e) {
+    e.preventDefault();
+    if (registrazione) return;
+    const n = $('regNome').value.trim(), pw = $('regPassword').value, pw2 = $('regPassword2').value;
+    let errore = '';
+    if (!/^[A-Za-z_]{1,20}$/.test(n)) errore = 'Il nome può avere solo lettere (senza accenti) e il trattino basso _, al massimo 20.';
+    else if (!/^[\x21-\x7e]{4,}$/.test(pw)) errore = 'La password: almeno 4 caratteri, senza spazi né lettere accentate.';
+    else if (pw !== pw2) errore = 'Le due password non sono uguali.';
+    if (errore) { C.avviso = errore; disegnaSala(); return; }
+    registrazione = { nome: n, password: pw, fase: 'inizio' };
+    C.avviso = '';
+    // si parte sempre da una connessione nuova, al prompt «login:»
+    if (ws) { const vecchio = ws; ws = null; vecchio.onclose = null; vecchio.onmessage = null; vecchio.close(); C.stato = 'spento'; }
+    collega();
+    disegnaSala();
+  }
+  function suPromptRegistrazione(prompt) {
+    const r = registrazione;
+    if (prompt === 'comando' && r.fase === 'ospite') { invia('name ' + r.nome); r.fase = 'nome'; }
+    else if (prompt === 'password' && r.fase === 'nome') { invia(r.password, true); r.fase = 'password'; }
+    else if (prompt === 'ripeti' && r.fase === 'password') { invia(r.password, true); r.fase = 'ripeti'; }
+    else if (prompt === 'diverse') fallisciRegistrazione('FIBS dice che le due password non sono uguali: riprova.');
+    disegnaSala();
+  }
+  function suRigaRegistrazione(ev) {
+    const r = registrazione;
+    switch (ev.tipo) {
+      case 'nomeUsato': fallisciRegistrazione(`Il nome ${ev.nome} su FIBS è già preso: scegline un altro.`, 'regNome'); return true;
+      case 'nomeNonValido': fallisciRegistrazione('FIBS accetta nel nome solo lettere e il trattino basso _.', 'regNome'); return true;
+      case 'passwordCorta': fallisciRegistrazione('FIBS vuole una password di almeno 4 caratteri.', 'regPassword'); return true;
+      case 'registrato':
+        r.fase = 'fatto';
+        imp.nome = r.nome; salvaImp();
+        if ($('loginNome')) $('loginNome').value = r.nome;
+        for (const id of ['regPassword', 'regPassword2']) if ($(id)) $(id).value = '';
+        C.vistaRegistra = false;
+        C.avviso = `Account ${r.nome} creato: entro su FIBS…`;
+        // l'account nuovo è entrato in modalità telnet: esco e rientro in modalità client
+        invia('bye');
+        setTimeout(() => { if (ws && registrazione === r) ws.close(); }, 800);
+        disegnaSala();
+        return true;
+      default: return false;
+    }
+  }
+  function fallisciRegistrazione(testo, campo) {
+    registrazione = null;
+    C.avviso = testo;
+    if (ws) { invia('bye'); const w = ws; setTimeout(() => { if (ws === w) w.close(); }, 800); }
+    disegnaSala();
+    if (campo && $(campo)) $(campo).focus();
+  }
   function esci() {
     if (M && M.modo === 'gioco' && inGioco() && !confirm('Uscire da FIBS? Il match resta salvato e lo potrete riprendere.')) return;
     if (ws) { invia('bye'); setTimeout(() => { if (ws) ws.close(); }, 800); }
@@ -178,9 +246,12 @@ const Fibs = (() => {
   function suRiga(riga) {
     if (riga.trim()) console_(riga);
     const ev = analizza(riga);
+    if (registrazione && suRigaRegistrazione(ev)) return;
     switch (ev.tipo) {
       case 'benvenuto':
-        C.stato = 'dentro'; C.nome = ev.nome; C.loginInviato = false; C.avviso = '';
+        C.stato = 'dentro'; C.nome = ev.nome; C.loginInviato = false;
+        C.avviso = C.nuovoAccount === ev.nome ? `Benvenuto su FIBS, ${ev.nome}: l'account è pronto. Per giocare spunta «Pronto a giocare» oppure invita qualcuno dalla lista.` : '';
+        C.nuovoAccount = null;
         if ($('loginPassword')) $('loginPassword').value = '';
         invia('set boardstyle 3');
         break;
@@ -912,11 +983,15 @@ const Fibs = (() => {
   function disegnaSala() { if (!programmato) programmato = requestAnimationFrame(() => { programmato = 0; disegnaSalaOra(); }); }
   function disegnaSalaOra() {
     const dentro = C.stato === 'dentro';
-    $('formLogin').hidden = dentro;
+    $('formLogin').hidden = dentro || C.vistaRegistra;
+    $('formRegistra').hidden = dentro || !C.vistaRegistra;
     $('statoLogin').hidden = !dentro;
-    $('btnCollega').textContent = C.stato === 'connessione' ? 'Collegamento…' : 'Entra';
-    $('btnCollega').disabled = C.stato === 'connessione' || (C.stato === 'login' && C.loginInviato);
-    $('avvisoSala').textContent = C.avviso || (C.stato === 'login' && C.loginInviato ? 'Accesso in corso…' : '');
+    const occupato = C.stato === 'connessione' || (C.stato === 'login' && C.loginInviato) || !!registrazione;
+    $('btnCollega').textContent = C.stato === 'connessione' && !registrazione ? 'Collegamento…' : 'Entra';
+    $('btnCollega').disabled = occupato;
+    $('btnRegistra').textContent = registrazione ? 'Creo l\'account…' : 'Crea l\'account';
+    $('btnRegistra').disabled = occupato;
+    $('avvisoSala').textContent = C.avviso || (registrazione ? 'Creo l\'account su FIBS…' : C.stato === 'login' && C.loginInviato ? 'Accesso in corso…' : '');
     if (dentro) {
       metti($('statoLogin'), `<p>Sei su FIBS come <b>${esc(C.nome)}</b> · rating <b>${fmtR(C.rating)}</b> · esperienza ${C.esperienza ?? '—'}</p>` +
         `<label class="check"><input type="checkbox" id="chkPronto"${C.pronto ? ' checked' : ''}> Pronto a giocare (gli altri possono invitarti)</label>` +
@@ -1053,6 +1128,9 @@ const Fibs = (() => {
   // ---------- eventi della pagina ----------
   function collegaPagina() {
     on('formLogin', 'submit', entra);
+    on('formRegistra', 'submit', registra);
+    on('btnNuovoAccount', 'click', () => { C.vistaRegistra = true; C.avviso = ''; disegnaSala(); const n = $('loginNome').value.trim(); if (n && !$('regNome').value) $('regNome').value = n; $('regNome').focus(); });
+    on('btnHoAccount', 'click', () => { C.vistaRegistra = false; C.avviso = ''; disegnaSala(); });
     on('statoLogin', 'change', e => { if (e.target.id === 'chkPronto') invia('toggle ready'); });
     on('statoLogin', 'click', e => { if (e.target.id === 'btnEsci') esci(); });
     on('btnVista', 'click', () => (document.body.classList.contains('in-sala') ? mostraTavola() : mostraSala()));

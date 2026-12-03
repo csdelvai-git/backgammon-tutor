@@ -135,9 +135,74 @@ prova('Analizzatore: CLIP numerati e testo libero', () => {
   assert.strictEqual(ev('qualcosa di nuovo').tipo, 'testo');
 });
 
+prova('Righe: i prompt della creazione di un account (login come guest)', () => {
+  const r = Clip.Righe();
+  assert.deepStrictEqual(r("Please type 'bye' if you don't want to register now.\r\n\r\nONE USERNAME PER PERSON ONLY!!!\r\n\r\n> "),
+    { righe: ["Please type 'bye' if you don't want to register now.", '', 'ONE USERNAME PER PERSON ONLY!!!', ''], prompt: 'comando' });
+  assert.deepStrictEqual(r('Your name will be pippo\r\nType in no password and hit Enter/Return if you want to change it now.\r\n\xff\xfb\x01Please give your'),
+    { righe: ['Your name will be pippo', 'Type in no password and hit Enter/Return if you want to change it now.'], prompt: null });
+  assert.deepStrictEqual(r(' password: '), { righe: [], prompt: 'password' });
+  assert.deepStrictEqual(r('Please retype your password: '), { righe: [], prompt: 'ripeti' });
+  assert.deepStrictEqual(r('** The two passwords were not identical. Please give them again. Password: '), { righe: [], prompt: 'diverse' });
+  assert.deepStrictEqual(r('Minimal password length is 4 characters.\r\nPlease give your password: '), { righe: ['Minimal password length is 4 characters.'], prompt: 'password' });
+  assert.deepStrictEqual(r("\xff\xfc\x01\r\nYou are registered.\r\nType 'help beginner' to get started.\r\n> "),
+    { righe: ['', 'You are registered.', "Type 'help beginner' to get started."], prompt: 'comando' });
+  const an = Clip.Analizzatore();
+  assert.deepStrictEqual(an("** Please use another name. 'bot_amico' is already used by someone else.").nome, 'bot_amico');
+  assert.strictEqual(an("** Please use another name. 'bot_amico' is already used by someone else.").tipo, 'nomeUsato');
+  assert.strictEqual(an('** Your name may only contain letters and the underscore character _ .').tipo, 'nomeNonValido');
+  assert.strictEqual(an('** No password given. Please choose a new name').tipo, 'passwordCorta');
+  assert.strictEqual(an('Minimal password length is 4 characters.').tipo, 'passwordCorta');
+  assert.strictEqual(an('You are registered.').tipo, 'registrato');
+});
+
 prova('riga di login', () => {
   assert.strictEqual(Clip.login('pippo', 'x y'), 'login BackgammonTutor 1008 pippo x y');
 });
+
+// ---------- creare un account sul finto FIBS ----------
+// Come fa la pagina: login come guest, «name …», password due volte (con gli errori della specifica lungo la strada),
+// bye; poi il login CLIP vale solo con la password scelta.
+async function registrazioneContro() {
+  delete require.cache[require.resolve('./finto-fibs.js')];
+  const F = require('./finto-fibs.js');
+  const srv = await F.avvia(0);
+  const porta = srv.address().port;
+  const passi = [];
+  const sessione = (copione) => new Promise((ok, ko) => {
+    const sock = net.connect(porta, '127.0.0.1');
+    const righe = Clip.Righe(), an = Clip.Analizzatore();
+    const timer = setTimeout(() => { sock.destroy(); ko(new Error('sessione bloccata: ' + passi.join(' | '))); }, 5000);
+    sock.on('data', d => {
+      const { righe: rr, prompt } = righe(d.toString('latin1'));
+      for (const r of rr) { const ev = an(r); if (ev.tipo !== 'testo' && ev.tipo !== 'vuota') { passi.push(ev.tipo); copione(ev.tipo, x => sock.write(x + '\r\n'), ev); } }
+      if (prompt) { passi.push('>' + prompt); copione('>' + prompt, x => sock.write(x + '\r\n')); }
+    });
+    sock.on('close', () => { clearTimeout(timer); ok(); });
+    sock.on('error', ko);
+  });
+  try {
+    // creazione: nome preso, nome non valido, password corta, password diverse, poi va
+    const nomi = ['bot_amico', 'non-valido', 'nuovo_utente'];
+    const pw = ['abc', 'prova1', 'diversa', 'prova1', 'prova1'];
+    await sessione((p, invia) => {
+      if (p === '>login') invia('guest');
+      else if (p === '>comando') invia(nomi.length ? 'name ' + nomi.shift() : 'bye');
+      else if (p === '>password' || p === '>ripeti' || p === '>diverse') invia(pw.shift());
+    });
+    assert.deepStrictEqual(passi.filter(x => !x.startsWith('>')), ['nomeUsato', 'nomeNonValido', 'passwordCorta', 'registrato']);
+    assert.ok(passi.includes('>diverse') && passi.includes('>ripeti'));
+    // login CLIP: con la password sbagliata torna il prompt, con quella giusta si entra
+    passi.length = 0;
+    let tentativi = 0, entrato = null;
+    await sessione((p, invia, ev) => {
+      if (p === '>login') { tentativi++; if (tentativi === 1) invia(Clip.login('nuovo_utente', 'altra')); else if (tentativi === 2) invia(Clip.login('nuovo_utente', 'prova1')); else invia('bye'); }
+      if (p === 'benvenuto') { entrato = ev.nome; invia('bye'); }
+    });
+    assert.strictEqual(tentativi, 2);
+    assert.strictEqual(entrato, 'nuovo_utente');
+  } finally { srv.close(); }
+}
 
 // ---------- una partita intera contro il finto FIBS ----------
 // Un client minimo: login, invito a bot_amico per 3 punti, mosse a caso tra quelle legali lette dalla tavola,
@@ -230,6 +295,9 @@ async function matchContro(colore, direzione, { interrompiDopo = 0 } = {}) {
     prove++;
     console.log(`  match colore ${colore} direzione ${direzione}: ${r.partite} partite, ${r.mosse} mosse mie, vince ${r.finito.vincitore} ${r.finito.risultato.join('-')}`);
   }
+  await registrazioneContro();
+  prove++;
+  console.log('  account creato da guest e login con la password scelta');
   // la connessione cade a metà della prima partita: rientro, invito senza lunghezza e il match salvato riparte
   const r = await matchContro(1, -1, { interrompiDopo: 5 });
   assert.ok(r.eventi.some(e => e.tipo === 'invitoFatto' && e.ripresa), 'invito a riprendere');
