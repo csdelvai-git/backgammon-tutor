@@ -7,7 +7,7 @@
 //   RITMO=0 node test/finto-fibs.js          senza pause
 //   COLORE=-1 DIREZIONE=1 node test/…         tu sei X e muovi dall'1 al 24 (prova la conversione)
 //   POSIZIONE=chiusa node test/…              ogni partita parte con te sulla barra contro un home board chiuso
-//                                             (per provare i tiri senza mosse)
+//   POSIZIONE=chiusabot node test/…           … o con il bot sulla barra contro il tuo (per provare i tiri senza mosse)
 //
 // Utenti finti: bot_amico (accetta gli inviti), giocatore_z (ti invita), giocatore_x e giocatore_y
 // (giocano tra loro: «watch giocatore_x»). Qualunque nome e password valgono, tranne la password «sbagliata».
@@ -23,10 +23,11 @@ const COLORE = +(process.env.COLORE || 1);
 const DIREZIONE = +(process.env.DIREZIONE || -1);
 const dado = () => 1 + Math.floor(Math.random() * 6);
 function partenza() {
-  if (process.env.POSIZIONE !== 'chiusa') return R.iniziale();
-  const b = [new Array(25).fill(0), new Array(25).fill(0)];
-  b[0][24] = 1; b[0][5] = 5; b[0][7] = 3; b[0][12] = 6;          // una pedina sulla barra
-  for (let i = 0; i < 6; i++) b[1][i] = 2; b[1][12] = 3;          // home board chiuso
+  const chi = { chiusa: 0, chiusabot: 1 }[process.env.POSIZIONE];
+  if (chi === undefined) return R.iniziale();
+  const b = [new Array(25).fill(0), new Array(25).fill(0)], altro = 1 - chi;
+  b[chi][24] = 1; b[chi][5] = 5; b[chi][7] = 3; b[chi][12] = 6;      // una pedina sulla barra
+  for (let i = 0; i < 6; i++) b[altro][i] = 2; b[altro][12] = 3;      // home board chiuso
   return b;
 }
 const ora = () => Math.floor(Date.now() / 1000);
@@ -98,9 +99,9 @@ class Match {
     this.dadi = p === 0 ? [a, c] : [c, a];
     this.preparaMossa();
   }
-  inizioTurno(p) {
+  inizioTurno(p, conTavola = true) {
     Object.assign(this, { turno: p, dadi: null, fase: 'preTiro' });
-    this.invia(this.tavola());
+    if (conTavola) this.invia(this.tavola());
     if (p === this.umano) {
       if (this.puo(p)) this.invia("It's your turn. Please roll or double");
       else this.dopo(150, () => this.tira(p));
@@ -123,7 +124,8 @@ class Match {
     this.invia(this.tavola(p === 0 ? this.legali.lunghezza : 0));
     if (!this.legali.lunghezza) {
       this.invia(p === this.umano ? "You can't move." : `${this.nomi[p]} can't move.`);
-      this.dopo(500, () => this.inizioTurno(1 - p));
+      // come FIBS: dopo «can't move» il turno passa senza una tavola nuova (arriva solo «It's your turn…»)
+      this.dopo(500, () => this.inizioTurno(1 - p, false));
       return;
     }
     if (p === this.umano) { this.invia(`Please move ${this.legali.lunghezza} piece${this.legali.lunghezza > 1 ? 's' : ''}.`); return; }

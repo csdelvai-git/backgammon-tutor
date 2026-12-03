@@ -289,9 +289,26 @@ const Fibs = (() => {
       case 'cuboApertura': if (S.g) { S.g.cubo = ev.cubo; disegna(); } return;
       case 'mossa': case 'mossaForzata': C.testoMossa = { chi: ev.chi || null, testo: ev.testo }; return;
       case 'nonPuoMuovere': {
-        // FIBS manda la tavola con i dadi e subito dopo passa il turno: lascio i dadi sulla tavola qualche secondo
+        // FIBS manda la tavola con i dadi e subito dopo passa il turno, senza una tavola nuova:
+        // lascio i dadi sulla tavola qualche secondo, poi chiedo a FIBS la tavola com'è adesso
         const g = S.g, p = idx(ev.chi);
-        if (g && M && p !== null && g.fase === 'muovi' && g.turno === p && g.dadi) { disegna(); pausa(PAUSA_BOT * 5); }
+        if (g && M && p !== null && g.fase === 'muovi' && g.turno === p && g.dadi) { disegna(); pausa(PAUSA_BOT * 5, () => invia('board')); }
+        else invia('board');
+        return;
+      }
+      case 'tiro': {
+        // i dadi annunciati a parole: se la pagina non li ha ancora (il turno è passato senza tavola), li prendo da qui
+        const g = S.g, p = idx(ev.chi);
+        if (!g || !M || p === null || g.fase === 'fine' || g.fase === 'risposta') return;
+        if (!(g.fase === 'muovi' && g.turno === p && g.dadi && dt(g.dadi) === dt(ev.dadi))) iniziaMossa(p, ev.dadi);
+        if (ioMuovo(p)) T.occupato = false;
+        disegna();
+        return;
+      }
+      case 'tiraORaddoppia': {
+        // tocca a te: FIBS può passarti il turno senza tavola (per esempio quando l'avversario non entra dalla barra)
+        const g = S.g;
+        if (g && M && M.modo === 'gioco' && g.fase !== 'fine' && !(g.turno === 0 && g.fase === 'preTiro')) { iniziaPreTiro(0); T.occupato = false; disegna(); salva(); }
         return;
       }
       case 'raddoppio': raddoppio(ev.chi); return;
@@ -325,6 +342,7 @@ const Fibs = (() => {
     }
     disegnaSala();
   }
+  const oraDi = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
   function chat(x) {
     C.chat.push({ ...x, quando: Date.now() });
     if (C.chat.length > 200) C.chat.shift();
@@ -474,10 +492,10 @@ const Fibs = (() => {
     }
   }
   // Ferma per un po' le righe da FIBS: per esempio i dadi di chi non può muovere, che FIBS cambia subito.
-  function pausa(ms) {
+  function pausa(ms, poi) {
     const gen = generazione;
     fermo = true;
-    attendi(ms).then(() => { if (gen !== generazione) return; fermo = false; scorri(); });
+    attendi(ms).then(() => { if (gen !== generazione) return; fermo = false; if (poi) poi(); scorri(); });
   }
   function rivedi() {
     const g = S.g, u = g && g.ultima;
@@ -967,7 +985,7 @@ const Fibs = (() => {
     lascia: () => { if (confirm('Lasciare il match? Resta salvato su FIBS e lo potrete riprendere.')) invia('leave'); },
     smetti: () => invia('unwatch'), menuAbb: () => { C.menuAbbandono = !C.menuAbbandono; disegna(); },
     abbN: () => abbandona('n'), abbG: () => abbandona('g'), abbB: () => abbandona('b'),
-    rivedi,
+    rivedi, aggiorna: () => invia('board'),
   };
 
   // ---------- interfaccia sotto la tavola ----------
@@ -1004,7 +1022,9 @@ const Fibs = (() => {
         btn('Annulla', 'annulla', 'ghost', !T.passi.length || occ);
         btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || occ);
       } else btn(occ ? 'Attendi FIBS…' : g.turno === 1 ? `Tocca a ${esc(nome(1))}…` : 'Attendi…', 'niente', 'ghost', true);
-      pannello = `<div class="riga-secondaria">${rivedibile(1) ? `<button type="button" class="ghost" data-a="rivedi"${occ ? ' disabled' : ''}>↺ Rivedi la mossa di ${esc(nome(1))}</button>` : ''}<button type="button" class="ghost" data-a="menuAbb">Abbandona…</button><button type="button" class="ghost" data-a="lascia">Lascia il match</button></div>`;
+      // se la pagina resta indietro rispetto a FIBS, «Aggiorna» chiede la tavola com'è adesso
+      const aspetto = (g.turno === 1 && g.fase !== 'risposta') || occ;
+      pannello = `<div class="riga-secondaria">${rivedibile(1) ? `<button type="button" class="ghost" data-a="rivedi"${occ ? ' disabled' : ''}>↺ Rivedi la mossa di ${esc(nome(1))}</button>` : ''}${aspetto ? '<button type="button" class="ghost" data-a="aggiorna">⟳ Aggiorna la tavola</button>' : ''}<button type="button" class="ghost" data-a="menuAbb">Abbandona…</button><button type="button" class="ghost" data-a="lascia">Lascia il match</button></div>`;
       if (C.menuAbbandono) pannello += `<div class="riga-secondaria"><button type="button" class="ghost" data-a="abbN">Semplice (${g.cubo})</button><button type="button" class="ghost" data-a="abbG">Gammon (${2 * g.cubo})</button><button type="button" class="ghost" data-a="abbB">Backgammon (${3 * g.cubo})</button></div>`;
     } else {
       btn(g.turno !== null ? `Tocca a ${esc(nome(g.turno))}…` : 'Attendi…', 'niente', 'ghost', true);
@@ -1038,7 +1058,7 @@ const Fibs = (() => {
     const box = $('chatPartitaLista');
     if (!box || !M) return;
     const qui = C.chat.filter(x => x.modo !== 'grida' && (x.da === null || M.nomi.includes(x.da) || (x.a && M.nomi.includes(x.a)))).slice(-6);
-    box.innerHTML = qui.map(x => `<div><b>${esc(x.da || 'tu')}</b>${x.a ? ` → ${esc(x.a)}` : ''}: ${esc(x.testo)}</div>`).join('');
+    box.innerHTML = qui.map(x => `<div><span class="muted">${oraDi(x.quando)}</span> <b>${esc(x.da || 'tu')}</b>${x.a ? ` → ${esc(x.a)}` : ''}: ${esc(x.testo)}</div>`).join('');
   }
 
   // ---------- sala ----------
@@ -1091,7 +1111,7 @@ const Fibs = (() => {
     // chat
     $('cardChat').hidden = !dentro;
     metti($('listaChat'), C.chat.slice(-30).reverse().map(x => {
-      const ora_ = new Date(x.quando).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+      const ora_ = oraDi(x.quando);
       const modo = { grida: 'a tutti', sussurra: 'sussurra', commenta: 'commenta', messaggio: 'messaggio' }[x.modo] || '';
       return `<li><span class="muted">${ora_}</span> <b>${esc(x.da || 'tu')}</b>${x.a ? ` → ${esc(x.a)}` : ''}${modo ? ` <span class="muted">(${modo})</span>` : ''}: ${esc(x.testo)}</li>`;
     }).join('') || '<li class="muted">Nessun messaggio.</li>');
@@ -1232,14 +1252,15 @@ const Fibs = (() => {
       e.preventDefault();
       const a = $('chatA').value.trim(), t = $('chatTesto').value.trim();
       if (!t) return;
-      if (a) { if (invia(`tell ${a} ${t}`)) chat({ da: null, a, testo: t, modo: 'dice' }); } else if (invia(`shout ${t}`)) chat({ da: null, testo: t, modo: 'grida' });
+      // i tuoi messaggi li rimanda FIBS (CLIP 16-19): non li aggiungo qui, se no compaiono due volte
+      invia(a ? `tell ${a} ${t}` : `shout ${t}`);
       $('chatTesto').value = '';
     });
     on('formChatPartita', 'submit', e => {
       e.preventDefault();
       const t = $('chatPartitaTesto').value.trim();
       if (!t || !M) return;
-      if (M.modo === 'gioco') { if (invia(`say ${t}`)) chat({ da: null, a: M.nomi[1], testo: t, modo: 'dice' }); } else if (invia(`kibitz ${t}`)) chat({ da: null, testo: t, modo: 'commenta' });
+      invia(M.modo === 'gioco' ? `say ${t}` : `kibitz ${t}`);
       $('chatPartitaTesto').value = '';
     });
     on('formComando', 'submit', e => { e.preventDefault(); const c = $('comando').value.trim(); if (c) { invia(c); $('comando').value = ''; } });
