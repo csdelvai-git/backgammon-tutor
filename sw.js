@@ -3,7 +3,7 @@
 // il resto prima dalla rete, per ricevere gli aggiornamenti.
 // Il sito condivide il dominio (csdelvai-git.github.io) e quindi le cache con altre app: si toccano
 // solo le cache che iniziano con «tutor-». Le «bg-tutor-…» erano del vecchio indirizzo /backgammon/gioca/.
-const CACHE = 'tutor-v11'; // v11: client FIBS (fibs.html)
+const CACHE = 'tutor-v12'; // v12: classifica della mossa solo fino al turno successivo
 const MOTORE = ['motore/gnubg.js', 'motore/gnubg.wasm', 'motore/gnubg.data', 'motore/worker.js'];
 const APP = ['./', 'index.html', 'registra.html', 'fibs.html', 'stile.css', 'manifest.json', 'icona-192.png', 'icona-512.png', 'js/regole.js', 'js/gnubg-parse.js', 'js/spiega.js', 'js/motore.js', 'js/registra.js', 'js/clip.js', 'js/fibs.js', 'js/elo.js', 'js/app.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll([...APP, ...MOTORE].map(u => new Request(u, { cache: 'reload' }))))); self.skipWaiting(); });

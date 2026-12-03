@@ -178,6 +178,7 @@ function tira() {
   g.dadi = [dado(), dado()];
   g.fase = 'muovi';
   preparaMossa();
+  disegnaTutor(); // la classifica della mossa precedente sparisce
 }
 
 function conferma() {
@@ -841,8 +842,16 @@ function disegnaTutor() {
   if (!S.imp.tutor) { box.innerHTML = '<p class="vuoto">Tutor disattivato: lo riattivi dalle impostazioni ⚙︎. Il suggerimento 💡 resta disponibile.</p>'; return; }
   if (!fb.length) { box.innerHTML = `<p class="vuoto">${FIBS ? esc(Fibs.tutorVuoto()) : 'Qui vedrai il giudizio sulle tue mosse e sulle decisioni del cubo.'}</p>`; return; }
   // la classifica completa solo per l'ultima decisione, a tutta larghezza
+  // la classifica della tua mossa si vede da quando confermi a quando il turno passa al bot (con la pausa)
+  // o finché non ritiri i dadi (senza pausa); dopo resta solo il giudizio, con il link per riaprirla
+  const g = S.g;
+  const classificaVisibile = FIBS || g.fase === 'revisione' || (!conPausa() && !(g.turno === 0 && g.fase === 'muovi'));
   box.innerHTML = fb.map((f, i) => {
-    const dettaglio = !i ? (f.mossa && S.g.revisione ? dettaglioRevisione(S.g.revisione, S.g.fase === 'revisione') : (f.dettaglio || '')) : '';
+    let dettaglio = '';
+    if (!i && f.mossa && g.revisione) {
+      dettaglio = classificaVisibile ? dettaglioRevisione(g.revisione, g.fase === 'revisione')
+        : '<p class="nota" style="margin:6px 0 0"><button type="button" class="link" data-classifica="1">Rivedi la classifica</button></p>';
+    } else if (!i) dettaglio = f.dettaglio || '';
     return `<div class="voce"${i ? ' style="opacity:.6"' : ''}><div class="giudizio"><span class="etichetta ${f.cls}">${f.etichetta}</span>` +
       `<div class="dettaglio"><b>${esc(f.titolo)}</b> · ${f.html}</div></div>${dettaglio}</div>`;
   }).join('');
@@ -1517,6 +1526,12 @@ su('fineCorpo', 'click', e => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 su('tutor', 'click', e => {
+  if (e.target.closest('[data-classifica]')) {
+    const i = S.g.storia.findLastIndex(v => v.giocatore === 0 && v.tipo === 'mossa' && v.righe);
+    const lista = righeStoria().filter(r => r.rivedibile).map(r => r.i);
+    if (i >= 0) apriEsame(lista.includes(i) ? lista : [i], lista.includes(i) ? lista.indexOf(i) : 0);
+    return;
+  }
   const ap = e.target.closest('button[data-appro]');
   if (ap) { approfondisci(ap.dataset.appro); return; }
   if (e.target.closest('[data-annulla-appro]')) { Motore.annulla(); return; }
