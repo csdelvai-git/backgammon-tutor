@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4d3a">
+<title>FIBS</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="stile.css">
+<style>
+header a.testata{color:var(--on-felt);text-decoration:none;font-size:14px;font-weight:600;border:1px solid color-mix(in srgb,var(--on-felt) 45%,transparent);border-radius:10px;padding:8px 12px;white-space:nowrap}
+/* sala (giocatori, inviti, chat) e tavola: una alla volta */
+#sala{max-width:980px;margin:0 auto;padding:12px 16px 24px}
+body.in-sala main{display:none}
+body:not(.in-sala) #sala{display:none}
+#sala input[type=text],#sala input[type=password],#sala input[type=search],#chatPartita input,#sala select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-height:44px}
+.campo{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.campo span{font-size:13px;color:var(--muted)}
+.riga-campi{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#avvisoSala{min-height:1.3em;font-weight:550;color:var(--warn);margin:6px 0 0}
+.tabella-giocatori{width:100%;border-collapse:collapse;font-size:14px}
+.tabella-giocatori td,.tabella-giocatori th{padding:5px 4px;border-top:1px solid var(--line);text-align:left}
+.tabella-giocatori th{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;border-top:0}
+.tabella-giocatori .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tabella-giocatori button{min-height:34px;padding:5px 10px;font-size:13px}
+.contenitore-tabella{max-height:60vh;overflow:auto}
+.filtri{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.filtri input[type=search]{flex:1;min-width:140px}
+.pronto{color:var(--ok);font-weight:600}
+#listaInviti{list-style:none;margin:0;padding:0}
+#listaInviti li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+#listaInviti li:first-child{border-top:0}
+#listaInviti button{min-height:38px;padding:6px 12px}
+#listaChat{list-style:none;margin:0 0 8px;padding:0;max-height:240px;overflow:auto;font-size:14px}
+#listaChat li{padding:3px 0}
+.riga-invio{display:flex;gap:8px}
+.riga-invio input{flex:1;min-width:0}
+#formChat #chatA{flex:0 0 110px}
+#console{max-height:300px;overflow:auto;font:12px/1.35 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0}
+details.card summary{cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650}
+/* sotto la tavola */
+.riga-secondaria{display:flex;gap:10px;margin:10px 0 4px}
+.riga-secondaria button{flex:1;min-height:42px;font-size:14px}
+#chatPartita{margin-top:8px}
+#chatPartitaLista{font-size:14px;margin-bottom:6px}
+/* riepilogo */
+.due-giocatori{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.scheda-giocatore{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.5}
+.nome-giocatore{font-weight:700;font-size:16px;margin-bottom:4px}
+.titolo-errori{margin:16px 0 4px;font-size:14px}
+#fineCorpo button.block,.block{width:100%}
+.giu{color:var(--bad)}
+@media (max-width:420px){ .due-giocatori,.riga-campi{grid-template-columns:1fr} }
+</style>
+</head>
+<body data-modo="fibs" class="in-sala">
+<header>
+  <div>
+    <h1>FIBS</h1>
+    <div class="sub" id="sottotitolo">Carico il motore…</div>
+  </div>
+  <div class="spazio"></div>
+  <button id="btnVista" class="testata">Tavola</button>
+  <button id="btnArchivio" class="testata">Archivio</button>
+  <a class="testata" href="./">Tutor</a>
+</header>
+
+<section id="sala">
+  <section class="card">
+    <h2>FIBS</h2>
+    <form id="formLogin" autocomplete="on">
+      <div class="riga-campi">
+        <label class="campo"><span>Nome utente FIBS</span><input type="text" id="loginNome" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <label class="campo"><span>Password</span><input type="password" id="loginPassword" name="password" autocomplete="current-password" required></label>
+      </div>
+      <button type="submit" class="primary block" id="btnCollega">Entra</button>
+      <p class="nota">La password va solo a FIBS, attraverso il proxy: l'app non la salva (se vuoi, la ricorda il browser).
+        Non hai un account? Si crea su FIBS stesso (vedi fibs.com).</p>
+      <details>
+        <summary class="muted small">Proxy</summary>
+        <label class="campo" style="margin-top:8px"><span>Indirizzo del proxy WebSocket ↔ telnet</span><input type="text" id="proxyUrl" spellcheck="false" autocapitalize="off"></label>
+        <p class="nota" style="margin-top:0">Sul Mac: <code>node proxy.js</code> nella cartella fibs-proxy, poi lascia l'indirizzo di base.</p>
+      </details>
+    </form>
+    <div id="statoLogin" hidden></div>
+    <p id="avvisoSala" aria-live="polite"></p>
+    <div id="matchInCorso" hidden></div>
+  </section>
+
+  <section class="card" id="cardInviti" hidden>
+    <h2>Inviti ricevuti</h2>
+    <ul id="listaInviti"></ul>
+  </section>
+
+  <section class="card" id="cardGiocatori" hidden>
+    <h2>Giocatori <span class="spazio"></span><span id="contaGiocatori" class="muted" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+    <div class="filtri">
+      <input type="search" id="filtroGiocatori" placeholder="Cerca un nome" autocapitalize="off" spellcheck="false">
+      <select id="ordineGiocatori"><option value="rating">per rating</option><option value="nome">per nome</option><option value="esperienza">per esperienza</option></select>
+      <label class="check" style="margin:0"><input type="checkbox" id="soloPronti"> solo pronti</label>
+    </div>
+    <div class="contenitore-tabella">
+      <table class="tabella-giocatori">
+        <thead><tr><th>Nome</th><th class="num">Rating</th><th class="num">Esp.</th><th>Stato</th><th></th></tr></thead>
+        <tbody id="listaGiocatori"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="cardChat" hidden>
+    <h2>Messaggi</h2>
+    <ul id="listaChat"></ul>
+    <form id="formChat" class="riga-invio">
+      <input type="text" id="chatA" placeholder="a chi" autocapitalize="off" spellcheck="false" aria-label="Destinatario (vuoto: a tutti)">
+      <input type="text" id="chatTesto" placeholder="Messaggio (senza destinatario: a tutti)" aria-label="Messaggio">
+      <button type="submit" class="ghost">Invia</button>
+    </form>
+  </section>
+
+  <details class="card" id="dettagliConsole">
+    <summary>Console FIBS</summary>
+    <pre id="console"></pre>
+    <form id="formComando" class="riga-invio">
+      <input type="text" id="comando" placeholder="Comando FIBS (per esempio: who, toggle)" autocapitalize="off" spellcheck="false" aria-label="Comando FIBS" style="font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px">
+      <button type="submit" class="ghost">Manda</button>
+    </form>
+  </details>
+</section>
+
+<main>
+  <aside class="colonna-storia">
+    <section class="card">
+      <h2>Partita <span class="spazio"></span><button class="ghost" id="btnTornaPartita" hidden>Torna alla partita</button></h2>
+      <ol id="storia" class="lista-storia"></ol>
+    </section>
+  </aside>
+  <div class="colonna-tavola">
+    <div class="punteggio">
+      <span id="punteggio" class="tnum"></span>
+      <span id="pip" class="muted tnum"></span>
+    </div>
+    <svg id="tavola" viewBox="0 0 1000 640" role="img" aria-label="Tavola da backgammon"></svg>
+    <div class="azioni" id="azioni"></div>
+    <div id="messaggio" aria-live="polite"></div>
+    <div class="riga-info"><span id="info" class="muted"></span></div>
+    <div id="pannello"></div>
+    <div id="chatPartita" hidden>
+      <div id="chatPartitaLista"></div>
+      <form id="formChatPartita" class="riga-invio">
+        <input type="text" id="chatPartitaTesto" placeholder="Scrivi al tavolo" aria-label="Messaggio al tavolo" style="font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px">
+        <button type="submit" class="ghost">Invia</button>
+      </form>
+    </div>
+  </div>
+  <div class="colonna-tutor">
+    <section class="card" id="cardTutor">
+      <h2>Tutor <span class="spazio"></span><button class="ghost" id="btnSuggerimento">💡 Suggerimento</button></h2>
+      <div id="tutor"></div>
+    </section>
+    <section class="card" id="cardSuggerimento" hidden>
+      <h2 id="titoloSuggerimento">Suggerimento</h2>
+      <div id="suggerimento"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="dlgFine">
+  <form method="dialog">
+    <div class="corpo" id="fineCorpo"></div>
+    <div class="piede">
+      <button value="chiudi" class="ghost">Chiudi</button>
+      <button value="avanti" class="primary" id="btnAvanti">Torna alla sala</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgInvito">
+  <form method="dialog">
+    <div class="corpo">
+      <h3 id="invitoTitolo">Invita</h3>
+      <label class="f">Lunghezza del match</label>
+      <div class="seg punti" id="invitoLunghezza"></div>
+      <div id="invitoAllenamento" hidden>
+        <label class="f">Allenamento: match virtuale a punti dentro l'unlimited</label>
+        <div class="seg punti" id="invitoAllenamentoScelta"></div>
+      </div>
+      <p class="nota" id="invitoNota"></p>
+    </div>
+    <div class="piede">
+      <button value="annulla" class="ghost">Annulla</button>
+      <button value="invita" class="primary">Invita</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgArchivio">
+  <form method="dialog">
+    <div class="corpo">
+      <h3>Match registrati</h3>
+      <p class="nota" style="margin-top:0">Le analisi restano su questo dispositivo. Tocca un match per rivederlo.</p>
+      <div id="archivioLista"></div>
+    </div>
+    <div class="piede">
+      <button value="chiudi" class="primary">Chiudi</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/regole.js"></script>
+<script src="js/gnubg-parse.js"></script>
+<script src="js/spiega.js"></script>
+<script src="js/motore.js"></script>
+<script src="js/clip.js"></script>
+<script src="js/fibs.js"></script>
+<script src="js/app.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
