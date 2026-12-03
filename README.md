@@ -34,3 +34,8 @@ Distribuito con licenza GNU GPL v3, come GNU Backgammon che incorpora: testo in 
 ## Versione
 
 La versione (es. «v.1.0.1») è in alto in ogni pagina e sta in `js/versione.js`. La terza cifra sale da sola a ogni commit che cambia l'app grazie all'hook `.githooks/pre-commit`, da attivare una volta per copia del repo con `git config core.hooksPath .githooks`. Il service worker usa la versione come nome della cache, quindi ogni nuova versione aggiorna anche l'app installata.
+
+## Analizza e telefono in orizzontale
+
+- **📊 Analizza** (sotto la tavola, nel riepilogo di fine partita e nel menu in orizzontale): tutte le partite del match (nel money le ultime 30), con le statistiche tue e del bot per il match intero e per ogni partita (errore per mossa e sul cubo in millesimi, mosse migliori, errori ? e ??, suggerimenti usati, rating stimato) e «Rivedi» per scorrere ogni partita mossa per mossa, con classifica, 3-ply e rollout. A un nuovo match quello vecchio resta come «match precedente».
+- **Telefono in orizzontale**: barra sottile con menu ☰, equity e probabilità di vincere della posizione (valutazione a 0-ply a ogni turno), pip, punteggio e Annulla; si gioca a tocchi (tira, muovi, conferma sui dadi, «via» al bot, raddoppio toccando il cubo). Tutor e classifica col telefono in verticale.

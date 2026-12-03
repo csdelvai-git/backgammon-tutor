@@ -199,13 +199,42 @@ header > div:first-child{min-width:0}
    solo per raddoppio, risposta al raddoppio, fine partita e riesame. Il resto si vede col telefono in verticale. */
 @media (orientation:landscape) and (max-height:520px){
   body.pagina-gioco header, body.pagina-gioco main > :not(.colonna-tavola),
-  body.pagina-gioco .colonna-tavola > :not(.punteggio):not(#tavola):not(#azioni){display:none}
+  body.pagina-gioco .colonna-tavola > :not(.barra-orizz):not(#tavola):not(#azioni){display:none}
+  body.pagina-gioco .barra-orizz{display:flex}
+  body.pagina-gioco #azioni .solo-orizz{display:inline-flex;flex:0 0 auto;min-width:48px;justify-content:center}
   body.pagina-gioco main{padding:4px 12px 0;max-width:none}
   body.pagina-gioco .colonna-tavola .punteggio{margin:0 2px 2px;font-size:13px}
   body.pagina-gioco .colonna-tavola .punteggio b{font-size:15px}
-  body.pagina-gioco #tavola{height:calc(100svh - 34px);width:min(100%, calc((100svh - 34px) / 0.64 * 1.3));margin:0 auto}
+  body.pagina-gioco #tavola{height:calc(100svh - 40px);width:min(100%, calc((100svh - 40px) / 0.64 * 1.3));margin:0 auto}
   body.pagina-gioco.in-revisione .colonna-tavola{position:static;box-shadow:none;padding-top:0}
   body.pagina-gioco #azioni{display:none}
-  body.pagina-gioco.serve-azioni #azioni{display:flex;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;
-    width:min(460px, calc(100% - 24px));margin:0;padding:6px;border-radius:14px;background:color-mix(in srgb,var(--card) 92%,transparent);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+  /* i pulsanti che servono stanno nella barra in alto, a destra (lo spazio libero), senza coprire la tavola */
+  body.pagina-gioco.serve-azioni #azioni{display:flex;position:fixed;top:4px;right:12px;z-index:6;gap:6px;margin:0;width:auto;max-width:60vw}
+  body.pagina-gioco.serve-azioni #azioni button{min-height:32px;padding:2px 12px;font-size:13px;flex:0 0 auto}
 }
+
+/* «Analizza»: statistiche e partite del match */
+dialog.largo{max-width:min(640px,calc(100vw - 24px))}
+.tabella-stat td,.tabella-stat th{font-size:14px}
+.tabella-stat td:first-child{white-space:nowrap}
+.elenco-partite{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.elenco-partite li{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.elenco-partite details{flex:1;min-width:0}
+.elenco-partite summary{cursor:pointer;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:14.5px}
+.elenco-partite summary .spazio{flex:1}
+.elenco-partite details[open] summary{margin-bottom:6px}
+.elenco-partite li > button{flex:0 0 auto;min-height:36px;padding:4px 12px}
+
+/* barra sottile del telefono in orizzontale (fuori dall'orizzontale non c'è) */
+.barra-orizz{display:none;align-items:center;gap:12px;height:34px;margin:0 0 4px;font-size:13px}
+.barra-orizz button{min-height:30px;padding:2px 10px;font-size:13px}
+#btnMenuOrizz{font-size:18px;padding:0 10px;background:var(--card);border:1px solid var(--line)}
+.o-eq{font-weight:700;font-size:15px;min-width:3.4em;text-align:right}
+.o-prob{position:relative;width:120px;height:14px;border-radius:7px;background:var(--scura, #2a2724);overflow:hidden;border:1px solid var(--line)}
+.o-prob #oProb{position:absolute;left:0;top:0;bottom:0;background:#f7f1e3;transition:width .4s}
+.o-prob-testo{font-size:12px;color:var(--muted);margin-left:-6px;min-width:2.6em}
+#azioni .solo-orizz{display:none}
+dialog.menu{max-width:min(360px,calc(100vw - 24px))}
+.voci-menu{display:grid;gap:8px}
+.voci-menu button{min-height:42px;text-align:left;padding:8px 14px;background:var(--bg);border:1px solid var(--line)}
+.voci-menu button[hidden]{display:none}

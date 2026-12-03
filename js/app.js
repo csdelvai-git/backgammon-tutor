@@ -87,16 +87,37 @@ function applicaPassi(b, p, passi) { const nb = R.clona(b); for (const s of pass
 function messaggio(t) { $('messaggio').textContent = t; }
 function info(t) { $('info').textContent = t; }
 
+// ---------- partite del match (per «Analizza») ----------
+// Una partita finita entra nell'elenco del match quando ne comincia un'altra; a un nuovo match
+// l'elenco passa in S.matchPrecedente. Nel money si tengono le ultime MAX_MONEY partite.
+const MAX_MONEY = 30;
+function archiviaPartita() {
+  const g = S.g, m = S.match;
+  if (!g || g.fase !== 'fine') return;
+  m.partite = m.partite || [];
+  if (m.partite.some(p => p.numero === g.numero)) return;
+  m.partite.push({ numero: g.numero, nelMatch: g.nelMatch, fase: 'fine', storia: g.storia, vincitore: g.vincitore, punti: g.punti, modo: g.modo, valore: g.valore, cubo: g.cubo,
+    livello: g.livello || S.imp.livello, suggerimenti: g.suggerimenti || 0, punteggioDopo: m.lunghezza ? m.punteggio.slice() : S.sessione.slice() });
+  if (!m.lunghezza && m.partite.length > MAX_MONEY) m.partite.splice(0, m.partite.length - MAX_MONEY);
+}
+// chiude il match corrente (lo conserva come «precedente», se ha partite) e ne apre uno nuovo
+function cambiaMatch(lunghezza) {
+  archiviaPartita();
+  const vecchio = S.match;
+  if (vecchio.partite && vecchio.partite.length) S.matchPrecedente = { ...vecchio, sessione: S.sessione.slice() };
+  S.match = matchNuovo(lunghezza);
+}
+
 // ---------- flusso della partita ----------
 function nuovaPartita() {
   if (T.approfondimento) Motore.annulla();
   if (REG) { Registra.nuova(); return; }
-  if (S.match.finito) S.match = matchNuovo(S.imp.lunghezza);
+  if (S.match.finito) cambiaMatch(S.imp.lunghezza); else archiviaPartita();
   let a, c;
   do { a = dado(); c = dado(); } while (a === c);
   S.partite++;
-  S.g = { numero: S.partite, b: R.iniziale(), turno: a > c ? 0 : 1, dadi: [Math.max(a, c), Math.min(a, c)], cubo: 1, proprietario: -1, fase: 'muovi', storia: [], ultima: null, feedback: [], revisione: null };
-  Object.assign(T, { occupato: false, mostra: null, analisiCubo: null, analisiRisposta: null, anteprima: null, esame: null });
+  S.g = { numero: S.partite, nelMatch: (S.match.partite || []).length + 1, livello: S.imp.livello, b: R.iniziale(), turno: a > c ? 0 : 1, dadi: [Math.max(a, c), Math.min(a, c)], cubo: 1, proprietario: -1, fase: 'muovi', storia: [], ultima: null, feedback: [], revisione: null };
+  Object.assign(T, { occupato: false, mostra: null, analisiCubo: null, analisiRisposta: null, anteprima: null, esame: null, valut: null });
   T.cachePerche.clear();
   nascondiSuggerimento();
   disegnaTutor();
@@ -135,14 +156,29 @@ function passaTurno() {
   iniziaTurno();
 }
 
+// Valutazione della posizione per la barra in orizzontale (equity e probabilità di vincere, dal tuo punto
+// di vista): a ogni inizio turno, a 0-ply (veloce); se il tutor ha già analizzato il cubo, si usa quella.
+function valutaPosizione(promessa) {
+  const g = S.g, p = g.turno;
+  const pr = promessa || Motore.cubo(g.b, p, contesto(), 0);
+  pr.then(c => {
+    if (!c || !c.prob || S.g !== g) return;
+    T.valut = { eq: p === 0 ? c.nd : -c.nd, vince: p === 0 ? c.prob.vince : 1 - c.prob.vince };
+    disegnaBarraOrizz();
+  }).catch(() => {});
+}
+
 async function iniziaTurno() {
   const g = S.g;
   salva();
   if (REG) { Registra.inizioTurno(); return; }
+  // (se puoi raddoppiare col tutor attivo, la valutazione arriva dall'analisi del cubo, più sotto)
+  if (!EXT && !(g.turno === 0 && !g.auto && puoRaddoppiare(0) && S.imp.tutor)) valutaPosizione();
   if (g.turno === 0 && g.auto) { turnoAuto(); return; }
   if (g.turno === 0) {
     if (puoRaddoppiare(0)) {
       T.analisiCubo = S.imp.tutor ? sicuro(Motore.cubo(g.b, 0, contesto(), PLY_TUTOR)) : null;
+      if (T.analisiCubo) valutaPosizione(T.analisiCubo);
       messaggio('Tocca a te: tocca la tavola per tirare i dadi, oppure raddoppia.');
       disegna();
     } else {
@@ -580,7 +616,9 @@ function aggiungiFeedback(f) {
 }
 // Quale classifica si sta guardando: una decisione riaperta dal riepilogo (riesame)
 // oppure l'ultima mossa (attiva durante la pausa di revisione).
-function voceEsame() { return T.esame && S.g ? S.g.storia[T.esame.indice] : null; }
+// la partita che si sta rivedendo: una del match (T.esame.g) oppure quella corrente
+const gEsame = () => (T.esame && T.esame.g) || S.g;
+function voceEsame() { const g = gEsame(); return T.esame && g ? g.storia[T.esame.indice] : null; }
 function revAttiva() {
   const g = S.g;
   if (!g) return { rev: null, attiva: false };
@@ -659,7 +697,7 @@ function xgidCubo(v) {
   const m = S.match;
   return R.xgid(v.bPrima, decisoreCubo(v), { cubo: v.cuboVal || 1, proprietario: v.prop ?? -1, punteggio: [0, 0], lunghezza: m.lunghezza, crawford: false, jacoby: REG ? !!S.jacoby : !FIBS });
 }
-const approfondibile = v => S.g && S.g.fase === 'fine' && giudiziOk() && v && v.bPrima &&
+const approfondibile = v => gEsame() && gEsame().fase === 'fine' && giudiziOk() && v && v.bPrima &&
   (v.tipo === 'mossa' ? !!(v.righe && v.xgid) : !!v.c);
 function pannelloApprofondisci(v) {
   if (!approfondibile(v)) return '';
@@ -771,16 +809,19 @@ async function approfondisci(tipo) {
   }
   if (S.g === g) { disegna(); disegnaTutor(); }
 }
-function apriEsame(lista, pos) {
+// gp: una partita già finita del match (null = la partita corrente)
+function apriEsame(lista, pos, gp = null) {
+  if (!lista.length) return;
   pos = Math.max(0, Math.min(lista.length - 1, pos));
   // partita in corso: ricordo cosa diceva la pagina, per rimetterlo quando si torna al gioco
   if (!T.esame) T.prima = { messaggio: $('messaggio').textContent, info: $('info').textContent };
-  T.esame = { lista, pos, indice: lista[pos] };
+  T.esame = { lista, pos, indice: lista[pos], g: gp && gp !== S.g ? gp : null };
   T.anteprima = null;
   T.cachePerche.clear();
   const v = voceEsame();
   const inCorso = S.g.fase !== 'fine';
-  messaggio(inCorso ? 'Stai rivedendo la partita: ◀ ▶ (o le frecce della tastiera) per scorrere, «Torna alla partita» (o Esc) per riprendere.'
+  if (T.esame.g) messaggio(`Stai rivedendo la partita ${numeroNelMatch(T.esame.g)}: ◀ ▶ per scorrere le mosse${inCorso ? ', «Torna alla partita» (o Esc) per riprendere' : ''}.`);
+  else messaggio(inCorso ? 'Stai rivedendo la partita: ◀ ▶ (o le frecce della tastiera) per scorrere, «Torna alla partita» (o Esc) per riprendere.'
     : v.tipo === 'mossa' ? `Riesame: la tavola mostra la posizione con la mossa ${DUE ? 'giocata' : v.giocatore === 1 ? 'del bot' : 'tua'}; tocca le altre mosse in classifica per confrontarle.` : 'Riesame: la tavola mostra la posizione al momento della decisione di cubo.');
   info('');
   disegna(); disegnaTutor();
@@ -794,8 +835,7 @@ function chiudiEsame() {
 }
 
 // ---------- lista delle mosse (a sinistra, solo sugli schermi larghi) ----------
-function righeStoria() {
-  const g = S.g;
+function righeStoria(g = gEsame()) {
   if (!g) return [];
   const giudizi = giudiziOk(); // nel registratore (e su FIBS nei match per il rating) niente giudizi durante il gioco
   const out = [];
@@ -829,7 +869,9 @@ function disegnaStoria() {
     (r.segno ? `<span class="segno ${r.segno[1]}">${r.segno[0]}</span>` : '') + '</li>').join('')
     : '<li class="vuoto">Le mosse compariranno qui.</li>';
   const torna = $('btnTornaPartita');
-  if (torna) torna.hidden = !(T.esame && S.g && S.g.fase !== 'fine');
+  if (torna) torna.hidden = !(T.esame && S.g && (S.g.fase !== 'fine' || T.esame.g));
+  const titolo = $('titoloStoria');
+  if (titolo) titolo.textContent = T.esame && T.esame.g ? `Partita ${numeroNelMatch(T.esame.g)}` : 'Partita';
   // segue l'ultima mossa (o quella selezionata)
   const evid = box.querySelector('.sel') || (T.esame ? null : box.lastElementChild);
   if (evid && evid.scrollIntoView) evid.scrollIntoView({ block: 'nearest' });
@@ -861,6 +903,7 @@ async function suggerimento() {
   if (FIBS) { Fibs.suggerimento(); return; }
   const g = S.g;
   if (!g || T.occupato) return;
+  g.suggerimenti = (g.suggerimenti || 0) + 1;
   const card = $('cardSuggerimento'), box = $('suggerimento');
   card.hidden = false;
   box.innerHTML = '<p class="vuoto">Il motore sta analizzando…</p>';
@@ -1157,7 +1200,7 @@ function disegna() {
     o.push(`<circle cx="${xPunto(q)}" cy="${yPedina(q, Math.min(b[pg][k - 1], 4))}" r="${RAGGIO - 4}" fill="none" stroke="${COL.verde}" stroke-width="4" stroke-dasharray="7 5"/>`);
   }
   // dadi (a destra i tuoi, a sinistra quelli del bot)
-  if (g.dadi && g.fase !== 'fine') {
+  if (g.dadi && g.fase !== 'fine' && !esame) {
     const cx = g.turno === 0 ? RX + 3 * PW : LX + 3 * PW;
     const usati = T.passi.map(s => s.dado);
     const mie = umano(g.turno) && !(g.auto && !REG) && g.fase === 'muovi' && T.legali && T.legali.lunghezza;
@@ -1186,7 +1229,7 @@ function disegna() {
   // frecce della mossa del bot
   o.push(frecce);
   // cubo: al centro se libero, verso chi lo possiede
-  const cuboVal = esame && esame.cuboVal ? esame.cuboVal : g.cubo, cuboProp = esame && esame.prop !== undefined ? esame.prop : g.proprietario;
+  const cuboVal = esame ? esame.cuboVal || 1 : g.cubo, cuboProp = esame && esame.prop !== undefined ? esame.prop : esame ? -1 : g.proprietario;
   const cuboY = cuboProp === -1 ? CY : cuboProp === 0 ? BOT - 26 : TOP + 26;
   const offerta = cuboOfferto();
   if (offerta) {
@@ -1229,6 +1272,20 @@ function disegnaInfo(b) {
     ? `Match a ${m.lunghezza}: <b>tu ${m.punteggio[0]}</b> · <b>bot ${m.punteggio[1]}</b>${m.crawford ? ' (Crawford)' : ''}`
     : `Money: <b>tu ${S.sessione[0]}</b> · <b>bot ${S.sessione[1]}</b>`;
   if (b) $('pip').textContent = `Pip: tu ${R.pip(b, 0)} · bot ${R.pip(b, 1)}`;
+  disegnaBarraOrizz(b);
+}
+// barra sottile del telefono in orizzontale: menu, equity con probabilità, pip, punteggio, Annulla
+function disegnaBarraOrizz(b) {
+  if (!$('barraOrizz') || !S.g) return;
+  const g = S.g, m = S.match;
+  b = b || g.b;
+  const v = T.valut;
+  $('oEq').textContent = v ? num(v.eq, 2) : '';
+  $('oProb').style.width = v ? `${Math.round(v.vince * 100)}%` : '50%';
+  $('oProbTesto').textContent = v ? `${Math.round(v.vince * 100)}%` : '';
+  $('oPip').innerHTML = `pip <b>${R.pip(b, 0)}</b> · ${R.pip(b, 1)}`;
+  $('oPunti').innerHTML = m.lunghezza ? `<b>${m.punteggio[0]}</b>–${m.punteggio[1]} <span class="muted">/${m.lunghezza}${m.crawford ? ' C' : ''}</span>` : `<b>${S.sessione[0]}</b>–${S.sessione[1]}`;
+  $('btnAnnullaOrizz').hidden = !(g.turno === 0 && g.fase === 'muovi' && T.passi.length && !T.occupato && !T.esame);
 }
 
 function disegnaAzioni() {
@@ -1236,9 +1293,11 @@ function disegnaAzioni() {
   const g = S.g, box = $('azioni');
   const bottoni = [];
   const btn = (testo, azione, cls = '', disab = false) => bottoni.push(`<button class="${cls}" data-a="${azione}"${disab ? ' disabled' : ''}>${testo}</button>`);
+  // nel riesame col telefono in orizzontale (senza il pannello del tutor) le frecce stanno qui
+  const frecceEsame = () => { btn('◀', 'esamePrima', 'ghost solo-orizz', !T.esame.pos); btn('▶', 'esameDopo', 'ghost solo-orizz', T.esame.pos >= T.esame.lista.length - 1); };
   if (!g) btn('Nuova partita', 'nuova', 'primary');
-  else if (T.esame && g.fase !== 'fine') btn('◀ Torna alla partita', 'torna', 'primary');
-  else if (g.fase === 'fine') { btn(T.esame ? '◀ Riepilogo' : 'Riepilogo', 'riepilogo', 'ghost'); btn(S.match.finito ? 'Nuovo match…' : 'Prossima partita', 'avanti', 'primary'); }
+  else if (T.esame && (g.fase !== 'fine' || T.esame.g)) { frecceEsame(); btn('◀ Torna alla partita', 'torna', 'primary'); }
+  else if (g.fase === 'fine') { if (T.esame) frecceEsame(); btn(T.esame ? '◀ Riepilogo' : 'Riepilogo', 'riepilogo', 'ghost'); btn(S.match.finito ? 'Nuovo match…' : 'Prossima partita', 'avanti', 'primary'); }
   else if (g.auto) btn('■ Fermati: gioco io', 'ferma', 'primary');
   else if (g.fase === 'risposta' && g.turno === 1) { btn('Passa', 'passa', 'ghost'); btn('Accetta', 'accetta', 'primary'); }
   else if (g.fase === 'revisione') btn('▶ Gioca il bot', 'via', 'primary');
@@ -1255,6 +1314,7 @@ function disegnaAzioni() {
     $('btnAuto').hidden = !g || g.auto || g.fase === 'fine' || !!T.esame;
     $('btnAuto').disabled = T.occupato && g && g.turno === 0;
   }
+  if ($('btnAnalizza')) $('btnAnalizza').hidden = !g || !!T.esame || !!g.auto || !partiteDi(S.match, true).length;
   const u = g && g.ultima;
   if (!$('btnRivedi')) return;
   $('btnRivedi').hidden = !!T.esame || !!(g && g.auto) || !(g && g.turno === 0 && (g.fase === 'preTiro' || g.fase === 'muovi') && u && u.giocatore === 1 && u.passi.length && u.bPrima && !T.passi.length);
@@ -1355,12 +1415,120 @@ function mostraFine() {
   } else if (S.imp.tutor) html += '<p class="muted">Nessuna decisione valutata in questa partita.</p>';
   if (automatiche) html += `<p class="muted">🤖 Il pilota automatico ha preso ${automatiche === 1 ? 'una decisione' : `${automatiche} decisioni`} al posto tuo: non sono contate negli errori né nel rating stimato.</p>`;
   html += eloFinePartita(g, valutate, automatiche);
+  html += `<p style="margin:12px 0 0"><button type="button" class="ghost" data-analizza="1">📊 Analizza ${m.lunghezza ? 'il match' : 'le partite'}</button></p>`;
   $('fineCorpo').innerHTML = html;
   T.rivedibili = rivedibili;
   $('btnAvanti').textContent = m.finito ? 'Nuovo match…' : 'Prossima partita';
   // la scelta precedente non deve valere se la finestra si chiude con Esc
   if (!$('dlgFine').open) { $('dlgFine').returnValue = ''; $('dlgFine').showModal(); }
 }
+
+// ---------- «Analizza»: le partite del match, con le statistiche tue e del bot ----------
+// Tasso d'errore in millesimi di equity per decisione (come gnubg). Le mosse obbligate non contano;
+// le tue decisioni prese dal pilota automatico nemmeno. Le mosse del bot sono valutate dal motore
+// al livello del bot (senza il disturbo casuale), le tue dal tutor.
+function statistiche(partite, p) {
+  const st = { mosse: 0, errMosse: 0, migliori: 0, cubi: 0, errCubi: 0, errori: 0, gravi: 0, suggerimenti: 0 };
+  for (const g of partite) {
+    if (p === 0) st.suggerimenti += g.suggerimenti || 0;
+    for (const v of g.storia) {
+      if (v.giocatore !== p || typeof v.errore !== 'number' || v.irrilevante || v.auto) continue;
+      if (v.tipo === 'mossa') { st.mosse++; st.errMosse += v.errore; if (v.errore < 0.0005) st.migliori++; }
+      else if (v.tipo === 'cubo' || v.tipo === 'risposta') { st.cubi++; st.errCubi += v.errore; }
+      else continue;
+      if (v.errore >= 0.16) st.gravi++; else if (v.errore >= 0.04) st.errori++;
+    }
+  }
+  return st;
+}
+const tasso = (err, n) => (n ? ((err / n) * 1000).toFixed(1).replace('.', ',') : '—');
+function tabellaStatistiche(partite, lunghezza) {
+  const a = statistiche(partite, 0), b = statistiche(partite, 1);
+  const n = lunghezza || 7;
+  const rating = x => (x.mosse >= 10 ? mostraRating(ratingStimato(x.errMosse / x.mosse, x.cubi ? x.errCubi / x.cubi : 0, n)) : '—');
+  const pm = x => (x.mosse ? `<span class="muted">${Math.round((x.migliori / x.mosse) * 100)}% migliori</span>` : '');
+  const riga = (nome, ta, tb, nota = '') => `<tr><td>${nome}${nota ? ` <span class="muted">${nota}</span>` : ''}</td><td class="num">${ta}</td><td class="num">${tb}</td></tr>`;
+  return '<table class="lista-mosse tabella-stat"><thead><tr><th></th><th class="num">Tu</th><th class="num">Bot</th></tr></thead><tbody>' +
+    riga('Mosse', `${tasso(a.errMosse, a.mosse)} ${pm(a)}`, `${tasso(b.errMosse, b.mosse)} ${pm(b)}`, 'errore per mossa') +
+    riga('Cubo', tasso(a.errCubi, a.cubi), b.cubi ? tasso(b.errCubi, b.cubi) : '—', 'errore per decisione') +
+    riga('Totale', `<b>${tasso(a.errMosse + a.errCubi, a.mosse + a.cubi)}</b>`, `<b>${tasso(b.errMosse + b.errCubi, b.mosse + b.cubi)}</b>`) +
+    riga('Errori', `${a.errori} ? · ${a.gravi} ??`, `${b.errori} ? · ${b.gravi} ??`) +
+    riga('Decisioni valutate', a.mosse + a.cubi, b.mosse + b.cubi) +
+    riga('Suggerimenti usati', a.suggerimenti, '—') +
+    riga('Rating stimato', rating(a), rating(b)) + '</tbody></table>';
+}
+// partite di un match: quelle archiviate più, per il match corrente, quella in corso (o appena finita)
+function partiteDi(m, corrente) {
+  const lista = (m.partite || []).slice();
+  if (corrente && S.g && !lista.some(p => p.numero === S.g.numero) && S.g.storia.length) lista.push(S.g);
+  return lista;
+}
+const rivedibiliDi = g => righeStoria(g).filter(r => r.rivedibile).map(r => r.i);
+const numeroNelMatch = g => g.nelMatch || g.numero;
+let analisiPrecedente = false; // la finestra mostra il match precedente
+function disegnaAnalisi() {
+  const prec = analisiPrecedente && S.matchPrecedente;
+  const m = prec ? S.matchPrecedente : S.match;
+  const partite = partiteDi(m, !prec);
+  const titolo = m.lunghezza ? `Match a ${m.lunghezza}` : 'Partite money';
+  const punteggio = m.lunghezza ? `tu ${m.punteggio[0]} · bot ${m.punteggio[1]}${m.finito ? (m.punteggio[0] >= m.lunghezza ? ' · vinto' : ' · perso') : ''}`
+    : `tu ${(prec ? m.sessione : S.sessione)[0]} · bot ${(prec ? m.sessione : S.sessione)[1]}`;
+  let html = `<h3>${prec ? 'Match precedente: ' : ''}${titolo} <span class="muted" style="font-weight:500;font-size:15px">${punteggio}</span></h3>`;
+  if (!partite.length) html += '<p class="vuoto">Ancora nessuna partita da analizzare.</p>';
+  else {
+    html += `<h4 class="titolo-appro">${m.lunghezza ? 'Tutto il match' : `Le ultime ${partite.length} partite`}</h4>` + tabellaStatistiche(partite, m.lunghezza);
+    html += '<h4 class="titolo-appro">Partite</h4><ol class="elenco-partite">' + partite.slice().reverse().map(g => {
+      const corrente = g === S.g;
+      const finita = g.fase === 'fine';
+      const esito = !finita ? 'in corso' : `${g.vincitore === 0 ? 'hai vinto' : 'ha vinto il bot'} ${g.punti} punt${g.punti === 1 ? 'o' : 'i'}` +
+        (g.modo === 'passa' ? ' (raddoppio passato)' : g.valore > 1 ? ` (${g.valore === 2 ? 'gammon' : 'backgammon'})` : '');
+      const a = statistiche([g], 0), b = statistiche([g], 1);
+      const riv = rivedibiliDi(g).length;
+      return `<li><details><summary><b>Partita ${numeroNelMatch(g)}</b> · ${esito}<span class="spazio"></span>` +
+        `<span class="muted tnum">tu ${tasso(a.errMosse + a.errCubi, a.mosse + a.cubi)} · bot ${tasso(b.errMosse + b.errCubi, b.mosse + b.cubi)}</span></summary>` +
+        tabellaStatistiche([g], m.lunghezza) + '</details>' +
+        `<button type="button" class="ghost" data-rivedi="${g.numero}" data-corrente="${corrente ? 1 : 0}"${riv ? '' : ' disabled'}>Rivedi ▸</button></li>`;
+    }).join('') + '</ol>';
+    html += '<p class="nota">Errore in millesimi di equity per decisione (come gnubg): più è basso, meglio è. «?» errore (oltre 0,040), «??» grave errore (oltre 0,160). ' +
+      'Le tue decisioni le valuta il tutor; quelle del bot il motore al livello del bot. Le mosse obbligate e quelle del pilota automatico non contano.</p>';
+  }
+  if (S.matchPrecedente) html += `<p style="margin:8px 0 0"><button type="button" class="link" data-match="${prec ? 'corrente' : 'precedente'}">${prec ? '◀ Match in corso' : 'Match precedente ▸'}</button></p>`;
+  $('analisiCorpo').innerHTML = html;
+}
+function apriAnalisi() {
+  if ($('dlgFine').open) $('dlgFine').close('analisi');
+  analisiPrecedente = false;
+  disegnaAnalisi();
+  $('dlgAnalisi').showModal();
+}
+su('analisiCorpo', 'click', e => {
+  const sw = e.target.closest('[data-match]');
+  if (sw) { analisiPrecedente = sw.dataset.match === 'precedente'; disegnaAnalisi(); return; }
+  const b = e.target.closest('button[data-rivedi]');
+  if (!b) return;
+  const m = analisiPrecedente ? S.matchPrecedente : S.match;
+  const g = partiteDi(m, !analisiPrecedente).find(p => p.numero === +b.dataset.rivedi);
+  if (!g) return;
+  $('dlgAnalisi').close();
+  if (T.esame) chiudiEsame();
+  apriEsame(rivedibiliDi(g), 0, g === S.g ? null : g);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+su('btnAnalizza', 'click', apriAnalisi);
+// menu della barra in orizzontale
+su('btnMenuOrizz', 'click', () => {
+  const g = S.g, u = g && g.ultima;
+  $('menuRivedi').hidden = $('btnRivedi').hidden;
+  $('menuAuto').hidden = $('btnAuto').hidden;
+  $('menuAnalizza').disabled = !partiteDi(S.match, true).length;
+  $('dlgMenu').showModal();
+});
+su('dlgMenu', 'close', () => {
+  const a = $('dlgMenu').returnValue;
+  const azioni = { nuovo: apriNuovo, analizza: apriAnalisi, elo: () => Elo.apri(), impostazioni: apriImpostazioni, rivedi: rivediMossaBot, auto: avviaAuto };
+  if (azioni[a]) azioni[a]();
+});
+su('btnAnnullaOrizz', 'click', () => { annulla(); });
 
 // ---------- impostazioni ----------
 function apriImpostazioni() {
@@ -1408,7 +1576,7 @@ su('dlgNuovo', 'close', () => {
   if (inCorso && !confirm(m.lunghezza ? 'Abbandonare il match in corso?' : 'Abbandonare la partita in corso?')) return;
   S.imp.lunghezza = SCELTA.tipo === 'match' ? SCELTA.punti : 0;
   S.imp.livello = $('nuovoLivello').value;
-  S.match = matchNuovo(S.imp.lunghezza);
+  cambiaMatch(S.imp.lunghezza);
   S.sessione = [0, 0];
   salva();
   nuovaPartita();
@@ -1523,10 +1691,11 @@ su('btnRivedi', 'click', rivediMossaBot);
 su('fineCorpo', 'click', e => {
   if (EXT && EXT.clicRiepilogo(e)) return;
   if (e.target.closest('[data-elo]')) { Elo.apri(); return; }
+  if (e.target.closest('[data-analizza]')) { apriAnalisi(); return; }
   const li = e.target.closest('li[data-k]');
   if (!li) return;
   $('dlgFine').close('esame');
-  const tutte = righeStoria().filter(r => r.rivedibile).map(r => r.i);
+  const tutte = righeStoria(S.g).filter(r => r.rivedibile).map(r => r.i);
   const i = T.rivedibili[+li.dataset.k];
   apriEsame(tutte.includes(i) ? tutte : T.rivedibili, tutte.includes(i) ? tutte.indexOf(i) : +li.dataset.k);
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1534,7 +1703,7 @@ su('fineCorpo', 'click', e => {
 su('tutor', 'click', e => {
   if (e.target.closest('[data-classifica]')) {
     const i = S.g.storia.findLastIndex(v => v.giocatore === 0 && v.tipo === 'mossa' && v.righe);
-    const lista = righeStoria().filter(r => r.rivedibile).map(r => r.i);
+    const lista = righeStoria(S.g).filter(r => r.rivedibile).map(r => r.i);
     if (i >= 0) apriEsame(lista.includes(i) ? lista : [i], lista.includes(i) ? lista.indexOf(i) : 0);
     return;
   }
@@ -1542,7 +1711,7 @@ su('tutor', 'click', e => {
   if (ap) { approfondisci(ap.dataset.appro); return; }
   if (e.target.closest('[data-annulla-appro]')) { Motore.annulla(); return; }
   const nav = e.target.closest('button[data-esame]');
-  if (nav && T.esame) { apriEsame(T.esame.lista, T.esame.pos + +nav.dataset.esame); return; }
+  if (nav && T.esame) { apriEsame(T.esame.lista, T.esame.pos + +nav.dataset.esame, T.esame.g); return; }
   const tr = e.target.closest('tr[data-i]');
   const { rev, attiva } = revAttiva();
   if (!tr || !attiva || !rev) return;
@@ -1553,7 +1722,8 @@ su('tutor', 'click', e => {
 });
 su('azioni', 'click', e => {
   const a = e.target.closest('button')?.dataset.a;
-  const azioni = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo, ferma: fermaAuto };
+  const azioni = { torna: chiudiEsame, riepilogo: () => { chiudiEsame(); mostraFine(); }, tira, raddoppia, conferma, annulla, via, accetta: () => rispondi(true), passa: () => rispondi(false), avanti, nuova: apriNuovo, ferma: fermaAuto,
+    esamePrima: () => apriEsame(T.esame.lista, T.esame.pos - 1, T.esame.g), esameDopo: () => apriEsame(T.esame.lista, T.esame.pos + 1, T.esame.g) };
   const f = (EXT && EXT.comandi[a]) || azioni[a];
   if (f) f();
 });
@@ -1563,13 +1733,13 @@ su('storia', 'click', e => {
   const li = e.target.closest('li[data-i]');
   if (!li || !S.g) return;
   const lista = righeStoria().filter(r => r.rivedibile).map(r => r.i);
-  apriEsame(lista, lista.indexOf(+li.dataset.i));
+  apriEsame(lista, lista.indexOf(+li.dataset.i), T.esame ? T.esame.g : null);
 });
 su('btnTornaPartita', 'click', chiudiEsame);
 document.addEventListener('keydown', e => {
   if (!T.esame || document.querySelector('dialog[open]') || e.target.closest('input, select, textarea')) return;
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); apriEsame(T.esame.lista, T.esame.pos + (e.key === 'ArrowLeft' ? -1 : 1)); }
-  if (e.key === 'Escape' && S.g.fase !== 'fine') chiudiEsame();
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); apriEsame(T.esame.lista, T.esame.pos + (e.key === 'ArrowLeft' ? -1 : 1), T.esame.g); }
+  if (e.key === 'Escape' && (S.g.fase !== 'fine' || T.esame.g)) chiudiEsame();
 });
 su('btnImpostazioni', 'click', apriImpostazioni);
 su('btnElo', 'click', () => Elo.apri());

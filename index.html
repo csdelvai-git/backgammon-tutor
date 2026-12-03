@@ -25,11 +25,20 @@
 <main>
   <aside class="colonna-storia">
     <section class="card">
-      <h2>Partita <span class="spazio"></span><button class="ghost" id="btnTornaPartita" hidden>Torna alla partita</button></h2>
+      <h2><span id="titoloStoria">Partita</span> <span class="spazio"></span><button class="ghost" id="btnTornaPartita" hidden>Torna alla partita</button></h2>
       <ol id="storia" class="lista-storia"></ol>
     </section>
   </aside>
   <div class="colonna-tavola">
+    <div class="barra-orizz" id="barraOrizz">
+      <button type="button" id="btnMenuOrizz" aria-label="Menu">☰</button>
+      <span id="oEq" class="o-eq tnum" title="Equity della posizione (dal tuo punto di vista)"></span>
+      <span class="o-prob" title="Probabilità di vincere la partita"><span id="oProb"></span></span><span id="oProbTesto" class="o-prob-testo tnum"></span>
+      <span id="oPip" class="tnum"></span>
+      <span id="oPunti" class="tnum"></span>
+      <span class="spazio"></span>
+      <button type="button" id="btnAnnullaOrizz" hidden>Annulla</button>
+    </div>
     <div class="punteggio">
       <span id="punteggio" class="tnum"></span>
       <span id="pip" class="muted tnum"></span>
@@ -37,7 +46,7 @@
     <svg id="tavola" viewBox="0 0 1000 640" preserveAspectRatio="none" role="img" aria-label="Tavola da backgammon"></svg>
     <div class="azioni" id="azioni"></div>
     <div id="messaggio" aria-live="polite"></div>
-    <div class="riga-info"><span id="info" class="muted"></span><button id="btnRivedi" class="link" hidden>↺ Rivedi la mossa del bot</button><button id="btnAuto" class="link" hidden title="Il motore finisce la partita al posto tuo (mosse e cubo) a livello Extreme; puoi fermarlo quando vuoi">🤖 Finisci in automatico</button></div>
+    <div class="riga-info"><span id="info" class="muted"></span><button id="btnRivedi" class="link" hidden>↺ Rivedi la mossa del bot</button><button id="btnAnalizza" class="link" hidden title="Statistiche e partite del match, da rivedere mossa per mossa">📊 Analizza</button><button id="btnAuto" class="link" hidden title="Il motore finisce la partita al posto tuo (mosse e cubo) a livello Extreme; puoi fermarlo quando vuoi">🤖 Finisci in automatico</button></div>
   </div>
   <div class="colonna-tutor">
     <section class="card" id="cardTutor">
@@ -94,6 +103,28 @@
     <div class="piede">
       <button value="annulla" class="ghost">Annulla</button>
       <button value="inizia" class="primary">Inizia</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlgMenu" class="menu">
+  <form method="dialog">
+    <div class="corpo voci-menu">
+      <button value="nuovo">Nuovo match</button>
+      <button value="analizza" id="menuAnalizza">📊 Analizza</button>
+      <button value="elo">Il mio Elo</button>
+      <button value="rivedi" id="menuRivedi">↺ Rivedi la mossa del bot</button>
+      <button value="auto" id="menuAuto">🤖 Finisci in automatico</button>
+      <button value="impostazioni">⚙︎ Impostazioni</button>
+      <p class="nota" style="margin:6px 0 0">Il tutor, la classifica delle mosse e i messaggi si vedono col telefono in verticale.</p>
+    </div>
+    <div class="piede"><button value="chiudi" class="ghost">Chiudi</button></div>
+  </form>
+</dialog>
+<dialog id="dlgAnalisi" class="largo">
+  <form method="dialog">
+    <div class="corpo" id="analisiCorpo"></div>
+    <div class="piede">
+      <button value="chiudi" class="primary">Chiudi</button>
     </div>
   </form>
 </dialog>
