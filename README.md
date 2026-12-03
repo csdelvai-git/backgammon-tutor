@@ -14,6 +14,7 @@ Gioco di backgammon contro il computer, con tutor: <https://csdelvai-git.github.
 - Spiega perché la migliore è meglio, con differenze misurate tra le due posizioni (tiri che ti colpiscono, punti fatti o tenuti, blocco, colpi, tiri per fare un punto chiave al turno dopo, probabilità di gnubg).
 - Dopo la tua mossa il bot aspetta il tuo «via»: intanto tocchi le mosse in classifica e le vedi sulla tavola. A fine partita, riepilogo degli errori e tasso d'errore: toccando un errore lo rivedi sulla tavola com'era, con classifica e spiegazione.
 - **Analisi delle partite dal vivo** (`registra.html`): si inseriscono i dadi veri e le mosse di entrambi; a fine partita gnubg mostra errori, tasso d'errore e rating stimato di ciascuno, con la revisione mossa per mossa. Le analisi restano nel dispositivo che ha registrato la partita (IndexedDB).
+- **FIBS** (`fibs.html`): si gioca e si guarda su [FIBS](http://www.fibs.com) (il server di backgammon in rete) sulla tavola del Tutor. Sala con giocatori (rating, esperienza, chi è pronto), inviti, messaggi e console; il match si gioca con i tocchi di sempre. gnubg analizza le mosse e il cubo di entrambi i giocatori; a match finito, errori, tasso d'errore e rating stimato di ciascuno accanto al rating FIBS vero (prima e dopo). Nei match a punti, che valgono per il rating, il tutor resta spento fino alla fine; quando guardi un match e negli «unlimited» (non valgono per il rating, per allenarsi con gli amici) giudizi e 💡 sono dal vivo. Negli unlimited si può scegliere un **allenamento a N punti**: il Tutor tiene un punteggio virtuale con la regola Crawford e valuta cubo e mosse a quel punteggio, con il riepilogo a ogni match di allenamento finito. Se la connessione cade o lasci il match, FIBS lo tiene salvato: nella sala compare «Riprendi» e si continua da dove eravate, con l'analisi già fatta. I match restano nell'archivio del dispositivo (IndexedDB). FIBS parla telnet: serve il proxy WebSocket ↔ telnet `fibs-proxy` (repo a parte; per ora sul Mac: `node proxy.js`). La password va solo a FIBS e l'app non la salva.
 
 ## Licenza
 
@@ -23,6 +24,7 @@ Distribuito con licenza GNU GPL v3, come GNU Backgammon che incorpora: testo in 
 
 - Si pubblica con un push su `main` (GitHub Pages, cartella principale). Dopo una modifica ai file dell'app, alzare la versione della cache in `sw.js`.
 - `?veloce` nell'indirizzo toglie le pause, per le prove automatiche.
+- Protocollo FIBS (`js/clip.js`) e partite intere contro un finto FIBS: `node test/clip-prova.js`. Per provare `fibs.html` senza fibs.com: `node test/finto-fibs.js 4331` (bot che accettano gli inviti, un invito in arrivo, un match da guardare) e il proxy con `FIBS_HOST=127.0.0.1 FIBS_PORTA=4331 node proxy.js`.
 - Test delle regole contro gnubg: `node test/confronto-gnubg.js 60`.
 - Prova delle spiegazioni su posizioni note: `node test/spiega-prova.js`.
 - Taratura dei livelli (qualche minuto): `node test/taratura-livelli.js 250`.
