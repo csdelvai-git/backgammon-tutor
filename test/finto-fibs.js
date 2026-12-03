@@ -6,6 +6,8 @@
 //   node test/finto-fibs.js [porta]          (di base 4321 su 127.0.0.1)
 //   RITMO=0 node test/finto-fibs.js          senza pause
 //   COLORE=-1 DIREZIONE=1 node test/…         tu sei X e muovi dall'1 al 24 (prova la conversione)
+//   POSIZIONE=chiusa node test/…              ogni partita parte con te sulla barra contro un home board chiuso
+//                                             (per provare i tiri senza mosse)
 //
 // Utenti finti: bot_amico (accetta gli inviti), giocatore_z (ti invita), giocatore_x e giocatore_y
 // (giocano tra loro: «watch giocatore_x»). Qualunque nome e password valgono, tranne la password «sbagliata».
@@ -20,6 +22,13 @@ const RITMO = process.env.RITMO === undefined ? 1 : +process.env.RITMO;
 const COLORE = +(process.env.COLORE || 1);
 const DIREZIONE = +(process.env.DIREZIONE || -1);
 const dado = () => 1 + Math.floor(Math.random() * 6);
+function partenza() {
+  if (process.env.POSIZIONE !== 'chiusa') return R.iniziale();
+  const b = [new Array(25).fill(0), new Array(25).fill(0)];
+  b[0][24] = 1; b[0][5] = 5; b[0][7] = 3; b[0][12] = 6;          // una pedina sulla barra
+  for (let i = 0; i < 6; i++) b[1][i] = 2; b[1][12] = 3;          // home board chiuso
+  return b;
+}
 const ora = () => Math.floor(Date.now() / 1000);
 
 // Riga "board:" dal punto di vista del primo nome (giocatore 0), con la posizione b di Regole.
@@ -78,7 +87,7 @@ class Match {
     const L = this.lunghezza;
     this.crawford = false;
     if (L && !this.crawfordFatta && (this.punti[0] === L - 1 || this.punti[1] === L - 1)) { this.crawford = true; this.crawfordFatta = true; }
-    Object.assign(this, { b: R.iniziale(), cubo: 1, prop: -1, dadi: null, fase: 'apertura' });
+    Object.assign(this, { b: partenza(), cubo: 1, prop: -1, dadi: null, fase: 'apertura' });
     this.invia(`Starting a new game with ${this.nomi[1]}.`);
     let a, c;
     do { a = dado(); c = dado(); } while (a === c);

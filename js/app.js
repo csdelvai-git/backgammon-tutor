@@ -1306,8 +1306,9 @@ function disegna() {
   const bVis = trascino ? R.clona(b) : b;
   if (trascino) bVis[pg][T.drag.da === 25 ? 24 : T.drag.da - 1]--;
   const u = ant ? { giocatore: ant.p || 0, passi: ant.passi, bPrima: ant.bPrima } : esame ? null : T.ultimaVis || g.ultima;
-  // la mossa dell'avversario resta sulla tavola finché chi è di turno non ha tirato i dadi (o mentre la si rivede)
-  const tirato = (umano(g.turno) || FIBS) && g.fase === 'muovi' && u && u.giocatore !== g.turno && !ant && !T.ultimaVis;
+  // la mossa dell'avversario resta sulla tavola finché chi è di turno non ha tirato i dadi (o mentre la si rivede);
+  // su FIBS, quando tocca a te, resta finché non inizi a muovere: i tuoi dadi possono arrivare subito dopo la sua mossa
+  const tirato = (FIBS ? !umano(g.turno) : umano(g.turno)) && g.fase === 'muovi' && u && u.giocatore !== g.turno && !ant && !T.ultimaVis;
   const [fantasmi, frecce] = !T.passi.length && !trascino && !tirato && u && (u.giocatore === 1 || u.auto || ant || due()) ? mossaSvg(u) : ['', ''];
   const marker = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="3" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const o = [`<defs>${marker('punta', COL.freccia)}${marker('punta2', COL.anteprima)}</defs>`];

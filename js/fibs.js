@@ -32,6 +32,11 @@ const Fibs = (() => {
   // account nuovo: login come guest, «name …», la password due volte, poi bye e login normale.
   // La password resta in memoria solo fino al login con l'account nuovo.
   let registrazione = null; // { nome, password, fase: inizio | ospite | nome | password | ripeti | fatto }
+  // Righe da FIBS in coda: mentre la tavola fa vedere la mossa dell'avversario, quelle dopo aspettano.
+  let coda = [], fermo = false, generazione = 0;
+  function scorri() {
+    while (coda.length && !fermo) { const r = coda.shift(); try { suRiga(r); } catch (err) { console.error(err, r); } }
+  }
   const C = {
     stato: 'spento', // spento | connessione | login | dentro
     nome: null, rating: null, esperienza: null, pronto: false,
@@ -124,13 +129,15 @@ const Fibs = (() => {
     imp.proxy = ($('proxyUrl') && $('proxyUrl').value.trim()) || imp.proxy || PROXY_BASE;
     salvaImp();
     leggiRighe = Clip.Righe(); analizza = Clip.Analizzatore();
+    coda = []; fermo = false; generazione++;
     C.stato = 'connessione'; C.loginInviato = false; C.avviso = '';
     try { ws = new WebSocket(imp.proxy); } catch (e) { ws = null; C.stato = 'spento'; C.avviso = 'Indirizzo del proxy non valido.'; disegnaSala(); return; }
     let aperta = false;
     ws.onopen = () => { aperta = true; C.stato = 'login'; disegnaSala(); };
     ws.onmessage = e => {
       const { righe, prompt } = leggiRighe(e.data);
-      for (const r of righe) { try { suRiga(r); } catch (err) { console.error(err, r); } }
+      coda.push(...righe);
+      scorri();
       if (prompt === 'login') suPromptLogin();
       else if (prompt && registrazione) suPromptRegistrazione(prompt);
     };
@@ -281,6 +288,12 @@ const Fibs = (() => {
       case 'nuovaPartita': nuovaPartita(); return;
       case 'cuboApertura': if (S.g) { S.g.cubo = ev.cubo; disegna(); } return;
       case 'mossa': case 'mossaForzata': C.testoMossa = { chi: ev.chi || null, testo: ev.testo }; return;
+      case 'nonPuoMuovere': {
+        // FIBS manda la tavola con i dadi e subito dopo passa il turno: lascio i dadi sulla tavola qualche secondo
+        const g = S.g, p = idx(ev.chi);
+        if (g && M && p !== null && g.fase === 'muovi' && g.turno === p && g.dadi) { disegna(); pausa(PAUSA_BOT * 5); }
+        return;
+      }
       case 'raddoppio': raddoppio(ev.chi); return;
       case 'accetta': accetta(ev.chi, ev.cubo); return;
       case 'rilancio': if (S.g) { S.g.cubo = ev.cubo || S.g.cubo * 2; disegna(); } return;
@@ -423,11 +436,56 @@ const Fibs = (() => {
     if (t.lunghezza && t.lunghezza < 9999 && M.lunghezza !== t.lunghezza) { M.lunghezza = t.lunghezza; aggiornaMatch(); disegnaTutor(); }
     M.punteggio[0] = t.punti[0]; M.punteggio[1] = t.punti[1];
     // 1. la posizione è cambiata: qualcuno ha mosso
+    let altrui = null;
     if (R.chiave(pos, 0) !== R.chiave(g.b, 0)) {
-      const fatto = g.fase === 'muovi' && g.dadi && g.turno !== null && !inAttesa && registraMossa(g.turno, g.dadi, g.b, pos);
+      const chi = g.turno;
+      const fatto = g.fase === 'muovi' && g.dadi && chi !== null && !inAttesa && registraMossa(chi, g.dadi, g.b, pos);
       if (!fatto) { console_('· riallineo la posizione con quella di FIBS'); g.b = pos; g.ultima = null; T.passi = []; T.gruppi = []; T.sel = null; }
+      else if (!ioMuovo(chi) && g.ultima && g.ultima.passi.length) altrui = g.ultima;
     }
     inAttesa = null;
+    // la mossa dell'avversario (o di chi guardi) arriva tutta insieme: la faccio vedere pedina per pedina,
+    // e solo dopo passo al turno successivo (se FIBS è molto più avanti, per esempio al rientro, no)
+    if (altrui && coda.filter(r => r.startsWith('board:')).length < 3) {
+      const gen = generazione;
+      mostraMossa(altrui, g).then(() => { if (S.g === g && gen === generazione) dopoTavola(t); disegna(); scorri(); });
+      return;
+    }
+    dopoTavola(t);
+  }
+  // Fa vedere una mossa già registrata: dalla posizione di prima, una pedina alla volta, con i dadi.
+  // Intanto le righe da FIBS aspettano in coda e la tavola non si tocca.
+  async function mostraMossa(u, g) {
+    const gen = generazione, pausa = PAUSA_BOT * 1.5;
+    fermo = true; T.occupato = true;
+    try {
+      const b = R.clona(u.bPrima);
+      T.ultimaVis = { ...u, passi: [] }; T.mostra = R.clona(b);
+      disegna();
+      await attendi(pausa);
+      for (let i = 0; i < u.passi.length && S.g === g && gen === generazione; i++) {
+        R.applica(b, u.giocatore, u.passi[i].da, u.passi[i].a);
+        T.mostra = R.clona(b); T.ultimaVis = { ...u, passi: u.passi.slice(0, i + 1) };
+        disegna();
+        await attendi(pausa);
+      }
+    } finally {
+      T.mostra = null; T.ultimaVis = null; T.occupato = false; fermo = false;
+    }
+  }
+  // Ferma per un po' le righe da FIBS: per esempio i dadi di chi non può muovere, che FIBS cambia subito.
+  function pausa(ms) {
+    const gen = generazione;
+    fermo = true;
+    attendi(ms).then(() => { if (gen !== generazione) return; fermo = false; scorri(); });
+  }
+  function rivedi() {
+    const g = S.g, u = g && g.ultima;
+    if (!u || !u.passi.length || !u.bPrima || T.occupato || fermo || T.passi.length) return;
+    mostraMossa(u, g).then(() => { disegna(); scorri(); });
+  }
+  function dopoTavola(t) {
+    const g = S.g;
     // 2. cubo
     g.cubo = t.cubo;
     const pr = Clip.proprietarioCubo(t);
@@ -909,9 +967,16 @@ const Fibs = (() => {
     lascia: () => { if (confirm('Lasciare il match? Resta salvato su FIBS e lo potrete riprendere.')) invia('leave'); },
     smetti: () => invia('unwatch'), menuAbb: () => { C.menuAbbandono = !C.menuAbbandono; disegna(); },
     abbN: () => abbandona('n'), abbG: () => abbandona('g'), abbB: () => abbandona('b'),
+    rivedi,
   };
 
   // ---------- interfaccia sotto la tavola ----------
+  // l'ultima mossa dell'altro si può rivedere finché non tocca a lui di nuovo e finché non hai iniziato la tua
+  function rivedibile(p) {
+    const g = S.g, u = g && g.ultima;
+    return !!(u && p !== null && p !== undefined && u.giocatore === p && u.passi.length && u.bPrima && !T.passi.length && !T.esame &&
+      g.turno !== null && g.turno !== p && (g.fase === 'preTiro' || g.fase === 'muovi'));
+  }
   function azioni() {
     const g = S.g, box = $('azioni'), pan = $('pannello');
     const b = [];
@@ -939,11 +1004,12 @@ const Fibs = (() => {
         btn('Annulla', 'annulla', 'ghost', !T.passi.length || occ);
         btn('Conferma', 'conferma', 'primary', T.passi.length !== T.legali.lunghezza || occ);
       } else btn(occ ? 'Attendi FIBS…' : g.turno === 1 ? `Tocca a ${esc(nome(1))}…` : 'Attendi…', 'niente', 'ghost', true);
-      pannello = `<div class="riga-secondaria"><button type="button" class="ghost" data-a="menuAbb">Abbandona…</button><button type="button" class="ghost" data-a="lascia">Lascia il match</button></div>`;
+      pannello = `<div class="riga-secondaria">${rivedibile(1) ? `<button type="button" class="ghost" data-a="rivedi"${occ ? ' disabled' : ''}>↺ Rivedi la mossa di ${esc(nome(1))}</button>` : ''}<button type="button" class="ghost" data-a="menuAbb">Abbandona…</button><button type="button" class="ghost" data-a="lascia">Lascia il match</button></div>`;
       if (C.menuAbbandono) pannello += `<div class="riga-secondaria"><button type="button" class="ghost" data-a="abbN">Semplice (${g.cubo})</button><button type="button" class="ghost" data-a="abbG">Gammon (${2 * g.cubo})</button><button type="button" class="ghost" data-a="abbB">Backgammon (${3 * g.cubo})</button></div>`;
     } else {
       btn(g.turno !== null ? `Tocca a ${esc(nome(g.turno))}…` : 'Attendi…', 'niente', 'ghost', true);
-      pannello = '<div class="riga-secondaria"><button type="button" class="ghost" data-a="smetti">Smetti di guardare</button></div>';
+      const u = g.ultima;
+      pannello = `<div class="riga-secondaria">${rivedibile(u && u.giocatore) ? `<button type="button" class="ghost" data-a="rivedi"${T.occupato ? ' disabled' : ''}>↺ Rivedi la mossa di ${esc(nome(u.giocatore))}</button>` : ''}<button type="button" class="ghost" data-a="smetti">Smetti di guardare</button></div>`;
     }
     box.innerHTML = b.join('');
     pan.innerHTML = pannello;
