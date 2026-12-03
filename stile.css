@@ -268,3 +268,9 @@ dialog.menu{max-width:min(360px,calc(100vw - 24px))}
 .voci-menu{display:grid;gap:8px}
 .voci-menu button{min-height:42px;text-align:left;padding:8px 14px;background:var(--bg);border:1px solid var(--line)}
 .voci-menu button[hidden]{display:none}
+
+/* equity e probabilità di vincere nella riga del punteggio (in verticale e sugli schermi larghi) */
+.v-eq{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.v-eq b{color:var(--ink);font-size:14px}
+.v-prob{position:relative;display:inline-block;width:64px;height:10px;border-radius:5px;background:#2a2724;border:1px solid var(--line);overflow:hidden}
+.v-prob span{position:absolute;left:0;top:0;bottom:0;background:#f7f1e3;transition:width .4s}

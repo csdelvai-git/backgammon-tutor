@@ -1445,7 +1445,9 @@ function disegnaBarraOrizz(b) {
   if (!$('barraOrizz') || !S.g) return;
   const g = S.g, m = S.match;
   b = b || g.b;
-  const v = T.valut;
+  // nel riesame la tavola mostra il passato: la valutazione (della posizione attuale) non si mostra
+  const v = T.esame ? null : T.valut;
+  if ($('vEq')) $('vEq').innerHTML = v ? `<b>${num(v.eq, 2)}</b><span class="v-prob"><span style="width:${Math.round(v.vince * 100)}%"></span></span>${Math.round(v.vince * 100)}%` : '';
   $('oEq').textContent = v ? num(v.eq, 2) : '';
   $('oProb').style.width = v ? `${Math.round(v.vince * 100)}%` : '50%';
   $('oProbTesto').textContent = v ? `${Math.round(v.vince * 100)}%` : '';

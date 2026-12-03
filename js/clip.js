@@ -17,9 +17,14 @@
       buf = buf.replace(/\xff[\xfb-\xfe][\s\S]/g, '').replace(/\x07/g, '');
       const parti = buf.split('\n');
       buf = parti.pop();
+      // prompt senza a capo: login, e quelli della modalità telnet usati per creare un account (login come guest)
       let prompt = null;
-      if (/^\s*login: ?$/.test(buf)) { prompt = 'login'; buf = ''; }
-      else if (buf === '> ') buf = ''; // prompt della modalità telnet
+      if (/^\s*login: ?$/.test(buf)) prompt = 'login';
+      else if (buf === '> ') prompt = 'comando';
+      else if (/^\*\* The two passwords were not identical\..*Password: ?$/.test(buf)) prompt = 'diverse';
+      else if (/Please give your password: ?$/.test(buf)) prompt = 'password';
+      else if (/Please retype your password: ?$/.test(buf)) prompt = 'ripeti';
+      if (prompt) buf = '';
       const righe = [];
       for (const p of parti) for (const r of separaAppese(p.replace(/\r$/, ''))) righe.push(r);
       return { righe, prompt };
@@ -204,6 +209,12 @@
     [`^\\*\\* You're now refusing to play with someone\\.`, () => ({ tipo: 'pronto', valore: false })],
     [`^\\*\\* Warning: You are already logged in\\.`, () => ({ tipo: 'avviso', testo: 'Risulti già collegato da un altro dispositivo.' })],
     [`^Connection timed out\\.`, () => ({ tipo: 'avviso', testo: 'FIBS ha chiuso la connessione per inattività.' })],
+    // creare un account (login come guest, poi «name …» e la password due volte)
+    [`^\\*\\* Please use another name\\. '(.*)' is already used by someone else\\.`, m => ({ tipo: 'nomeUsato', nome: m[1] })],
+    [`^\\*\\* Your name may only contain letters and the underscore character`, () => ({ tipo: 'nomeNonValido' })],
+    [`^\\*\\* No password given\\.`, () => ({ tipo: 'passwordCorta' })],
+    [`^Minimal password length is (\\d+) characters\\.`, () => ({ tipo: 'passwordCorta' })],
+    [`^You are registered\\.`, () => ({ tipo: 'registrato' })],
     [`^\\*\\* (.*)$`, m => ({ tipo: 'errore', testo: m[1].trim() })],
   ].map(([re, f]) => [new RegExp(re), f]);
 

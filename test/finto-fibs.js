@@ -9,6 +9,8 @@
 //
 // Utenti finti: bot_amico (accetta gli inviti), giocatore_z (ti invita), giocatore_x e giocatore_y
 // (giocano tra loro: «watch giocatore_x»). Qualunque nome e password valgono, tranne la password «sbagliata».
+// Login come «guest» per creare un account («name …», la password due volte), con i messaggi della
+// specifica; gli account creati valgono finché il server resta acceso, e solo con la loro password.
 'use strict';
 const net = require('node:net');
 const R = require('../js/regole.js');
@@ -209,6 +211,9 @@ class Match {
 
 // ---------- una connessione ----------
 const salvati = new Map(); // "io|avversario" → Match lasciato a metà, come i match salvati di FIBS
+const registrati = new Map(); // account creati da guest → password
+const NOMI_PRESI = ['guest', 'bot_amico', 'giocatore_z', 'giocatore_x', 'giocatore_y'];
+const IAC_NO_ECO = Buffer.from([255, 251, 1]), IAC_ECO = Buffer.from([255, 252, 1]);
 function sessione(sock) {
   let io = null, pronto = false, rating = 1500, esperienza = 120;
   let match = null, guardato = null;
@@ -337,16 +342,52 @@ function sessione(sock) {
   sock.write('\r\nWELCOME TO THE (finto) First Internet Backgammon Server\r\n\r\n');
   sock.write(Buffer.from([255, 251, 1]));
   sock.write(`${new Date().toUTCString()}\r\nlogin: `);
-  let buf = '';
+  let buf = '', ospite = null; // ospite: { fase: comando | password | ripeti | registrato, nome, pw }
+  // modalità telnet del login come guest (vedi «Guest Log In» nella specifica)
+  function rigaOspite(riga) {
+    const o = ospite;
+    if (o.fase === 'password') {
+      if (!riga) { sock.write(IAC_ECO); sock.write('** No password given. Please choose a new name\r\n> '); o.fase = 'comando'; return; }
+      if (riga.length < 4) { sock.write('Minimal password length is 4 characters.\r\nPlease give your password: '); return; }
+      o.pw = riga; o.fase = 'ripeti'; sock.write('Please retype your password: '); return;
+    }
+    if (o.fase === 'ripeti') {
+      if (riga !== o.pw) { o.fase = 'password'; sock.write('** The two passwords were not identical. Please give them again. Password: '); return; }
+      registrati.set(o.nome, o.pw); o.fase = 'registrato';
+      sock.write(IAC_ECO); sock.write("\r\nYou are registered.\r\nType 'help beginner' to get started.\r\n> "); return;
+    }
+    const [cmd, nome] = riga.trim().split(/\s+/);
+    if (cmd === 'bye') { invia('Goodbye.'); sock.end(); return; }
+    if (cmd === 'name' && o.fase === 'comando') {
+      if (!nome || !/^[A-Za-z_]+$/.test(nome)) { sock.write('** Your name may only contain letters and the underscore character _ .\r\n> '); return; }
+      if (NOMI_PRESI.includes(nome) || registrati.has(nome)) { sock.write(`** Please use another name. '${nome}' is already used by someone else.\r\n> `); return; }
+      o.nome = nome; o.fase = 'password';
+      sock.write(`Your name will be ${nome}\r\nType in no password and hit Enter/Return if you want to change it now.\r\n`);
+      sock.write(IAC_NO_ECO); sock.write('Please give your password: '); return;
+    }
+    sock.write(`** Unknown command: '${riga.trim()}'\r\n> `);
+  }
   sock.on('data', d => {
     buf += d.toString('latin1');
     const righe = buf.split(/\r?\n/);
     buf = righe.pop();
     for (const riga of righe) {
+      if (ospite) { rigaOspite(riga); continue; }
+      if (!io && riga.trim() === 'guest') {
+        ospite = { fase: 'comando' };
+        sock.write("Welcome to FIBS. You just logged in as guest.\r\nPlease register before using this server:\r\n\r\n" +
+          "Type 'name username' where name is the word 'name' and\r\nusername is the login name you want to use.\r\n" +
+          "The username may not contain blanks ' ' or colons ':'.\r\nThe system will then ask you for your password twice.\r\n" +
+          "Please make sure that you don't forget your password. All\r\npasswords are encrypted before they are saved. If you forget\r\n" +
+          "your password there is no way to find out what it was.\r\nPlease type 'bye' if you don't want to register now.\r\n\r\n" +
+          'ONE USERNAME PER PERSON ONLY!!!\r\n\r\n> ');
+        continue;
+      }
       if (!io) {
         const m = riga.match(/^login (\S{1,20}) (\d+) ([A-Za-z_]+) (\S+)$/);
-        if (!m || m[4] === 'sbagliata') { sock.write('login: '); continue; }
+        if (!m || m[4] === 'sbagliata' || (registrati.has(m[3]) && registrati.get(m[3]) !== m[4])) { sock.write('login: '); continue; }
         io = m[3];
+        if (registrati.has(io)) esperienza = 0; // account appena creato
         invia(`1 ${io} ${ora() - 86400} 127.0.0.1`);
         invia(`2 ${io} 1 1 0 0 0 0 1 1 ${esperienza} 0 1 0 1 ${rating.toFixed(2)} 0 0 0 0 0 Europe/Rome`);
         invia('3'); invia('+------------------------------------+'); invia('| Finto FIBS per le prove del Tutor  |'); invia('+------------------------------------+'); invia('4');

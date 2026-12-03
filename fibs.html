@@ -77,13 +77,24 @@ details.card summary{cursor:pointer;font-size:12px;text-transform:uppercase;lett
         <label class="campo"><span>Password</span><input type="password" id="loginPassword" name="password" autocomplete="current-password" required></label>
       </div>
       <button type="submit" class="primary block" id="btnCollega">Entra</button>
-      <p class="nota">La password va solo a FIBS, attraverso il proxy: l'app non la salva (se vuoi, la ricorda il browser).
-        Non hai un account? Si crea su FIBS stesso (vedi fibs.com).</p>
+      <p style="margin:12px 0 0">Non hai un account FIBS? <button type="button" class="link" id="btnNuovoAccount">Crealo qui</button></p>
+      <p class="nota">La password va solo a FIBS, attraverso il proxy: l'app non la salva (se vuoi, la ricorda il browser).</p>
       <details>
         <summary class="muted small">Proxy</summary>
         <label class="campo" style="margin-top:8px"><span>Indirizzo del proxy WebSocket ↔ telnet</span><input type="text" id="proxyUrl" spellcheck="false" autocapitalize="off"></label>
         <p class="nota" style="margin-top:0">Sul Mac: <code>node proxy.js</code> nella cartella fibs-proxy, poi lascia l'indirizzo di base.</p>
       </details>
+    </form>
+    <form id="formRegistra" autocomplete="on" hidden>
+      <p style="margin-top:0"><b>Nuovo account FIBS.</b> Scegli il nome con cui ti vedranno gli altri e una password: un account per persona, come chiede FIBS.</p>
+      <label class="campo"><span>Nome utente (lettere e _, senza spazi)</span><input type="text" id="regNome" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="20" required></label>
+      <div class="riga-campi">
+        <label class="campo"><span>Password (almeno 4 caratteri)</span><input type="password" id="regPassword" name="new-password" autocomplete="new-password" minlength="4" required></label>
+        <label class="campo"><span>Ripeti la password</span><input type="password" id="regPassword2" name="new-password-2" autocomplete="new-password" minlength="4" required></label>
+      </div>
+      <button type="submit" class="primary block" id="btnRegistra">Crea l'account</button>
+      <p style="margin:12px 0 0"><button type="button" class="link" id="btnHoAccount">Ho già un account: entra</button></p>
+      <p class="nota">FIBS non può recuperare una password dimenticata: falla ricordare al browser. La password va solo a FIBS, attraverso il proxy, e l'app non la salva. Creato l'account, entri subito.</p>
     </form>
     <div id="statoLogin" hidden></div>
     <p id="avvisoSala" aria-live="polite"></p>
