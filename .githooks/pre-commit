@@ -1,0 +1,13 @@
+#!/bin/sh
+# Incrementa la terza cifra di VERSIONE in js/versione.js quando il commit cambia l'app
+# (qualsiasi file tranne i .md e la cartella test/). Attivazione, una volta per copia:
+#   git config core.hooksPath .githooks
+F=js/versione.js
+cambiati=$(git diff --cached --name-only --diff-filter=ACMRD | grep -v -e '\.md$' -e '^test/' -e "^$F\$" -e '^\.githooks/' -e '^\.claude/')
+[ -z "$cambiati" ] && exit 0
+v=$(sed -n "s/^var VERSIONE = '\([0-9]*\.[0-9]*\.[0-9]*\)';.*/\1/p" "$F")
+[ -z "$v" ] && { echo "pre-commit: versione non trovata in $F" >&2; exit 1; }
+nuova=$(echo "$v" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')
+sed -i.bak "s/^var VERSIONE = '$v';/var VERSIONE = '$nuova';/" "$F" && rm -f "$F.bak"
+git add "$F"
+echo "Versione $v → $nuova"

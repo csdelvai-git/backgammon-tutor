@@ -30,3 +30,7 @@ Distribuito con licenza GNU GPL v3, come GNU Backgammon che incorpora: testo in 
 - Taratura dei livelli (qualche minuto): `node test/taratura-livelli.js 250`.
 - `registra.html` si apre dal registro delle giornate (`/backgammon/`, repo a parte) e ne legge e aggiorna i dati nello stesso `localStorage`. Funziona perché i due siti hanno la stessa origine, `csdelvai-git.github.io`: non dare a uno solo dei due un dominio personalizzato. Per lo stesso motivo il service worker tocca solo le cache che iniziano con `tutor-`.
 - Fino al 2026-12-03 il Tutor stava in `csdelvai-git.github.io/backgammon/gioca/` (ora tolto, dà 404); la storia dei commit precedenti viene da quella cartella.
+
+## Versione
+
+La versione (es. «v.1.0.1») è in alto in ogni pagina e sta in `js/versione.js`. La terza cifra sale da sola a ogni commit che cambia l'app grazie all'hook `.githooks/pre-commit`, da attivare una volta per copia del repo con `git config core.hooksPath .githooks`. Il service worker usa la versione come nome della cache, quindi ogni nuova versione aggiorna anche l'app installata.

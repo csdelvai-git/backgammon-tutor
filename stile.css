@@ -179,3 +179,7 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
   .tabella-elo td,.tabella-elo th{padding-left:3px;padding-right:3px}
   .tabella-elo td{font-size:12.5px}
 }
+
+/* versione e firma nella testata */
+header h1 .versione{font-size:12px;font-weight:500;opacity:.75;margin-left:4px;letter-spacing:.02em;white-space:nowrap}
+header .firma{font-size:10.5px;opacity:.6;margin-top:1px}

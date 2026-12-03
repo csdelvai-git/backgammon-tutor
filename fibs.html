@@ -58,8 +58,9 @@ details.card summary{cursor:pointer;font-size:12px;text-transform:uppercase;lett
 <body data-modo="fibs" class="in-sala">
 <header>
   <div>
-    <h1>FIBS</h1>
+    <h1>FIBS <span class="versione" data-versione></span></h1>
     <div class="sub" id="sottotitolo">Carico il motore…</div>
+    <div class="firma">Powered by C.S. Delvai</div>
   </div>
   <div class="spazio"></div>
   <button id="btnVista" class="testata">Tavola</button>
@@ -208,6 +209,7 @@ details.card summary{cursor:pointer;font-size:12px;text-transform:uppercase;lett
   </form>
 </dialog>
 
+<script src="js/versione.js"></script>
 <script src="js/regole.js"></script>
 <script src="js/gnubg-parse.js"></script>
 <script src="js/spiega.js"></script>
