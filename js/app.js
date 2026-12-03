@@ -200,7 +200,7 @@ async function iniziaTurno() {
 // Prima del tiro, quando tocca a una persona.
 function messaggioTurno() {
   const g = S.g, p = g.turno, puo = puoRaddoppiare(p);
-  const chi = persone() ? `Tocca a ${nomeDi(p)}` : 'Tocca a te';
+  const n = nomeDi(p), chi = persone() ? `Tocca ${/^a/i.test(n) ? 'ad' : 'a'} ${n}` : 'Tocca a te'; // «ad Anna», «a Marco»
   messaggio(aMano() ? `${chi}: inserisci i dadi qui sotto${puo ? ', oppure raddoppia' : ''}.` : `${chi}: tocca la tavola per tirare i dadi${puo ? ', oppure raddoppia' : ''}.`);
 }
 
@@ -519,7 +519,7 @@ async function raddoppia() {
   g.storia.push({ giocatore: 1, tipo: 'risposta', decisione: 'accetta' });
   g.cubo = nuovo; g.proprietario = 1;
   info(`Il bot ha accettato: il cubo è a ${nuovo}.`);
-  lanciaDadi(null, `Il bot ha accettato: il cubo è a ${nuovo}. Inserisci i tuoi dadi qui sotto.`);
+  lanciaDadi(); // con i dadi a mano: «Inserisci i tuoi dadi qui sotto.» (l'accettazione è già nella riga sotto)
 }
 
 function botRaddoppia(c) {
@@ -563,7 +563,7 @@ function rispondi(accetta) {
   if (!accetta) { info(`${chi} passato il raddoppio ${di}.`); fineGioco(g.turno, 1, 'passa'); return; }
   g.cubo *= 2; g.proprietario = t;
   info(`${chi} accettato: il cubo è a ${g.cubo}.`);
-  lanciaDadi(null, persone() ? `${nomeDi(t)} ha accettato: il cubo è a ${g.cubo}. Inserisci i dadi di ${nomeDi(g.turno)} qui sotto.` : null);
+  lanciaDadi();
 }
 
 // ---------- fine partita ----------
@@ -649,9 +649,10 @@ async function valutaMossa(voce, promessa, bMia, bPrima) {
     voce.prob = mia.prob;
     voce.alternative = lista.slice(0, 3).map(m => ({ mossa: m.mossa, eq: m.eq }));
     const posto = lista.indexOf(mia) + 1;
+    // tra due persone il nome è già nel titolo del giudizio
     const html = voce.errore < 0.0005
-      ? `${dueUmani() ? esc(nomeDi(p)) + ': ' : ''}${mossaHtml(voce.notazione)} è la mossa migliore (su ${lista.length}).`
-      : `${ha(p)} giocato ${mossaHtml(voce.notazione)}: ${posto}ª su ${lista.length}, ${num(-voce.errore)} dalla migliore.`;
+      ? `${mossaHtml(voce.notazione)} è la mossa migliore (su ${lista.length}).`
+      : `${persone() ? 'Ha' : ha(p)} giocato ${mossaHtml(voce.notazione)}: ${posto}ª su ${lista.length}, ${num(-voce.errore)} dalla migliore.`;
     // righe della classifica: le prime 5 e, se è più in basso, la tua
     const iMia = lista.indexOf(mia);
     const indici = lista.slice(0, 5).map((m, i) => i);
@@ -1365,13 +1366,15 @@ function disegnaInfo(b) {
 }
 
 // ---------- tastierino dei dadi (dadi a mano; lo usa anche il registratore) ----------
-const facciaDado = n => `<svg viewBox="-20 -20 40 40" aria-label="${n}"><rect x="-17" y="-17" width="34" height="34" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
+const facciaDado = n => `<svg viewBox="-20 -20 40 40" aria-hidden="true"><rect x="-17" y="-17" width="34" height="34" rx="7" fill="#fffaf0" stroke="#6b5c45" stroke-width="2"/>` +
   PUNTINI[n].map(([a, b]) => `<circle cx="${a * 9}" cy="${b * 9}" r="3.6" fill="#2a2724"/>`).join('') + '</svg>';
 // primo: la faccia già toccata (o null); due tocchi danno il tiro, la stessa faccia due volte un doppio
-function tastierinoDadi(titolo, primo) {
+// (nel tiro d'apertura, apertura = true, i doppi non valgono)
+function tastierinoDadi(titolo, primo, apertura) {
+  const nota = apertura ? ' · tocca due facce diverse' : ' · tocca due facce (per un doppio la stessa due volte)';
   return `<div class="tastierino"><div class="tastierino-titolo">${titolo}` +
-    `<span class="muted">${primo ? ` · primo dado: ${primo} <button type="button" class="link" data-azzera="1">cambia</button>` : ' · tocca due facce (per un doppio la stessa due volte)'}</span></div>` +
-    `<div class="facce">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" data-dado="${n}" class="${primo === n ? 'on' : ''}">${facciaDado(n)}</button>`).join('')}</div></div>`;
+    `<span class="muted">${primo ? ` · primo dado: ${primo} <button type="button" class="link" data-azzera="1">cambia</button>` : nota}</span></div>` +
+    `<div class="facce">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" data-dado="${n}" aria-label="Dado ${n}" class="${primo === n ? 'on' : ''}">${facciaDado(n)}</button>`).join('')}</div></div>`;
 }
 // Sotto la tavola: il tastierino quando servono i dadi a mano, e «Indietro» / «Termina partita» / «Correggi i dadi».
 function disegnaPannello() {
@@ -1383,7 +1386,7 @@ function disegnaPannello() {
     if (g.fase === 'apertura') {
       html = `<div class="card"><div class="tastierino-titolo">Tiro d'apertura: chi inizia?</div>` +
         `<div class="seg">${[0, 1].map(p => `<button type="button" data-inizia="${p}" class="${g.inizia === p ? 'on' : ''}">${nome(p)}</button>`).join('')}</div>` +
-        tastierinoDadi("Dadi del tiro d'apertura", T.dadoPrimo) + '</div>';
+        tastierinoDadi("Dadi del tiro d'apertura", T.dadoPrimo, true) + '</div>';
     } else if (g.fase === 'dadi' || (g.fase === 'preTiro' && umano(g.turno) && !g.auto)) {
       const titolo = persone() ? `Dadi di ${esc(nomeDi(g.turno))}` : g.turno === 0 ? 'I tuoi dadi' : 'Dadi del bot';
       html = `<div class="card">${tastierinoDadi(titolo, T.dadoPrimo)}</div>`;
@@ -1658,6 +1661,7 @@ function apriImpostazioni() {
   // tra due persone: niente livello né pausa del bot, e il tutor giudica entrambi
   $('impPerBot').hidden = persone();
   $('impPerBotPausa').hidden = persone();
+  $('impPerBotNota').hidden = persone();
   $('impTutorTesto').textContent = persone() ? 'Il tutor giudica le mosse e i cubi di entrambi durante la partita (a fine partita l\'analisi c\'è comunque)' : 'Il tutor valuta le mie mosse e i miei cubi';
   $('dlgImpostazioni').showModal();
 }

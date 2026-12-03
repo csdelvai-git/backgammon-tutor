@@ -107,9 +107,13 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   ok(S.g.fase === 'muovi' && S.g.turno === 1, 'inizia Bruno con 3-1');
   ok($('messaggio').textContent.startsWith('Bruno ha tirato 3-1'), 'messaggio con il nome: ' + $('messaggio').textContent);
   indietro(); await pausa(); ok(S.g.fase === 'apertura' && S.g.turno === null, 'Indietro torna all\\'apertura');
+  ok($('pannello').innerHTML.includes('due facce diverse') && !$('pannello').innerHTML.includes('per un doppio'), 'nota del tastierino d\\'apertura: facce diverse');
   S.g.inizia = 0; inserisciDadi([6, 1]); await pausa();
   muovi(); await pausa();
   ok(S.g.fase === 'preTiro' && S.g.turno === 1, 'tocca a Bruno, prima del tiro');
+  ok($('messaggio').textContent.startsWith('Tocca a Bruno'), 'messaggio: ' + $('messaggio').textContent);
+  S.g.turno = 0; messaggioTurno(); ok($('messaggio').textContent.startsWith('Tocca ad Anna'), '«ad» davanti ad Anna: ' + $('messaggio').textContent);
+  S.g.turno = 1; messaggioTurno();
   ok($('pannello').innerHTML.includes('Dadi di Bruno') && $('pannello').innerHTML.includes('Indietro') && $('pannello').innerHTML.includes('Termina'), 'tastierino e riga Indietro/Termina');
   ok($('btnAuto').hidden, 'niente pilota automatico tra due persone');
   ok($('punteggio').innerHTML.includes('Anna') && $('pip').textContent.includes('Bruno'), 'punteggio e pip con i nomi');
@@ -178,6 +182,7 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   ok(S.g.fase === 'risposta', 'il bot raddoppia prima dei suoi dadi');
   rispondi(true); await pausa();
   ok(S.g.cubo === 2 && S.g.proprietario === 0 && S.g.fase === 'dadi' && S.g.turno === 1, 'accettato: dadi del bot');
+  ok($('info').textContent.startsWith('Hai accettato') && !$('messaggio').textContent.includes('accettato'), 'accettazione detta una volta sola: ' + $('messaggio').textContent);
   // cambio a tiro automatico mentre si aspettano i dadi del bot
   S.imp.dadi = 'auto'; cambioDadi(); await pausa(80);
   ok(S.g.turno === 0 && S.g.fase === 'preTiro', 'passando al tiro automatico il bot tira e muove');

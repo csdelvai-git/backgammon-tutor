@@ -436,7 +436,7 @@ const Registra = (() => {
 
   // ---------- interfaccia sotto la tavola ----------
   // tastierino comune con i dadi a mano del Tutor (app.js)
-  const tastierino = titolo => tastierinoDadi(titolo, dadoPrimo);
+  const tastierino = (titolo, apertura) => tastierinoDadi(titolo, dadoPrimo, apertura);
   function htmlSetup() {
     const gior = giornata();
     const pl = (cassa() || {}).players || { a: 'Claudio', b: 'Roberto' };
@@ -464,7 +464,7 @@ const Registra = (() => {
     else if (g.fase === 'apertura') {
       pannello = `<div class="card"><div class="tastierino-titolo">Tiro d'apertura: chi inizia?</div>` +
         `<div class="seg">${[0, 1].map(p => `<button type="button" data-inizia="${p}" class="${g.inizia === p ? 'on' : ''}">${esc(nome(p))}</button>`).join('')}</div>` +
-        tastierino('Dadi del tiro d\'apertura') + '</div>';
+        tastierino('Dadi del tiro d\'apertura', true) + '</div>';
     } else if (g.fase === 'preTiro') {
       if (puoRaddoppiare(g.turno)) btn(`${esc(nome(g.turno))} raddoppia a ${g.cubo * 2}`, 'raddoppiaR', 'ghost');
       pannello = `<div class="card">${tastierino(`Dadi di ${esc(nome(g.turno))}`)}</div>`;
