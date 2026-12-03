@@ -30,7 +30,16 @@ Distribuito con licenza GNU GPL v3, come GNU Backgammon che incorpora: testo in 
 - Protocollo FIBS (`js/clip.js`) e partite intere contro un finto FIBS: `node test/clip-prova.js`. Per provare `fibs.html` senza fibs.com: `node test/finto-fibs.js 4331` (bot che accettano gli inviti, un invito in arrivo, un match da guardare) e il proxy con `FIBS_HOST=127.0.0.1 FIBS_PORTA=4331 node proxy.js`.
 - Test delle regole contro gnubg: `node test/confronto-gnubg.js 60`.
 - Prova delle spiegazioni su posizioni note: `node test/spiega-prova.js`.
-- Prova dei flussi della partita (due persone, dadi a mano, Indietro, Termina, registratore) con DOM e motore finti: `node test/flussi-prova.js` (`DETTAGLI=1` per vedere ogni controllo). Non sostituisce la prova nel browser.
+- Prova dei flussi della partita (due persone, dadi a mano, Indietro, Termina, Analizza, registratore) con DOM e motore finti: `node test/flussi-prova.js` (`DETTAGLI=1` per vedere ogni controllo; i dadi automatici hanno un seme fisso, `SEME=n` per cambiarlo). Non sostituisce la prova nel browser.
 - Taratura dei livelli (qualche minuto): `node test/taratura-livelli.js 250`.
 - `registra.html` si apre dal registro delle giornate (`/backgammon/`, repo a parte) e ne legge e aggiorna i dati nello stesso `localStorage`. Funziona perché i due siti hanno la stessa origine, `csdelvai-git.github.io`: non dare a uno solo dei due un dominio personalizzato. Per lo stesso motivo il service worker tocca solo le cache che iniziano con `tutor-`.
 - Fino al 2026-12-03 il Tutor stava in `csdelvai-git.github.io/backgammon/gioca/` (ora tolto, dà 404); la storia dei commit precedenti viene da quella cartella.
+
+## Versione
+
+La versione (es. «v.1.0.1») è in alto in ogni pagina e sta in `js/versione.js`. La terza cifra sale da sola a ogni commit che cambia l'app grazie all'hook `.githooks/pre-commit`, da attivare una volta per copia del repo con `git config core.hooksPath .githooks`. Il service worker usa la versione come nome della cache, quindi ogni nuova versione aggiorna anche l'app installata.
+
+## Analizza e telefono in orizzontale
+
+- **📊 Analizza** (sotto la tavola, nel riepilogo di fine partita e nel menu in orizzontale): tutte le partite del match (nel money le ultime 30), con le statistiche tue e del bot per il match intero e per ogni partita (errore per mossa e sul cubo in millesimi, mosse migliori, errori ? e ??, suggerimenti usati, rating stimato) e «Rivedi» per scorrere ogni partita mossa per mossa, con classifica, 3-ply e rollout. A un nuovo match quello vecchio resta come «match precedente». In un match tra due persone le colonne portano i loro nomi e gnubg valuta entrambi.
+- **Telefono in orizzontale**: barra sottile con menu ☰, equity e probabilità di vincere della posizione (valutazione a 0-ply a ogni turno), pip, punteggio e Annulla; si gioca a tocchi (tira, muovi, conferma sui dadi, «via» al bot, raddoppio toccando il cubo). Con i dadi a mano il tastierino resta visibile, sopra la parte bassa della tavola; «↶ Indietro», «↶ Correggi i dadi» e «Termina partita…» sono nel menu ☰. Tutor e classifica col telefono in verticale.

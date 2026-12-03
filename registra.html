@@ -22,8 +22,9 @@ header a.testata{color:var(--on-felt);text-decoration:none;font-size:14px;font-w
 <body data-modo="registra">
 <header>
   <div>
-    <h1>Analisi partite</h1>
+    <h1>Analisi partite <span class="versione" data-versione></span></h1>
     <div class="sub" id="sottotitolo">Carico il motore…</div>
+    <div class="firma">Powered by C.S. Delvai</div>
   </div>
   <div class="spazio"></div>
   <button id="btnArchivio" class="testata">Archivio</button>
@@ -96,6 +97,7 @@ header a.testata{color:var(--on-felt);text-decoration:none;font-size:14px;font-w
   </form>
 </dialog>
 
+<script src="js/versione.js"></script>
 <script src="js/regole.js"></script>
 <script src="js/gnubg-parse.js"></script>
 <script src="js/spiega.js"></script>

@@ -22,6 +22,12 @@ class El {
   createSVGPoint() { return { x: 0, y: 0, matrixTransform: () => ({ x: 0, y: 0 }) }; }
   getScreenCTM() { return { inverse: () => ({}) }; }
 }
+// Dadi dell'app (tiro automatico) ripetibili: crypto.getRandomValues con un seme fisso (SEME=n per cambiarlo).
+const SEME_DADI = +(process.env.SEME || 1);
+function cryptoFinto(seme) {
+  let x = seme >>> 0 || 1;
+  return { getRandomValues: a => { for (let i = 0; i < a.length; i++) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; a[i] = x & 255; } return a; } };
+}
 // Una pagina finta: index.html (modo 'gioco') o registra.html (modo 'registra'), con il suo localStorage.
 function pagina(modo) {
   const elementi = new Map();
@@ -36,7 +42,7 @@ function pagina(modo) {
   // il registratore archivia in IndexedDB, che qui non c'è: quell'errore è atteso
   const console2 = { ...console, error: (...a) => { if (!String(a[0]).startsWith('Archivio non disponibile')) console.error(...a); } };
   const ctx = {
-    document, console: console2, setTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams, Promise, crypto: globalThis.crypto,
+    document, console: console2, setTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams, Promise, crypto: cryptoFinto(SEME_DADI),
     location: { search: '?veloce', pathname: '/', protocol: 'http:' }, history: { replaceState() {} }, navigator: {},
     window: { addEventListener() {}, scrollTo() {} }, confirm: () => true, Event: class {},
     localStorage: { getItem: k => (memoria.has(k) ? memoria.get(k) : null), setItem: (k, v) => memoria.set(k, String(v)), removeItem: k => memoria.delete(k) },
@@ -97,7 +103,7 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
 
   console.log('A. Due persone, money, dadi a mano, tutor spento, con Indietro');
   S.imp.avversario = 'umano'; S.imp.nomi = ['Anna', 'Bruno']; S.imp.dadi = 'mano'; S.imp.tutor = false; S.imp.lunghezza = 0;
-  S.match = matchNuovo(0); S.sessione = [0, 0];
+  cambiaMatch(0); S.sessione = [0, 0];
   nuovaPartita();
   ok(S.g.fase === 'apertura', 'apertura a mano');
   ok($('pannello').innerHTML.includes('chi inizia'), 'tastierino d\\'apertura');
@@ -115,6 +121,7 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   S.g.turno = 0; messaggioTurno(); ok($('messaggio').textContent.startsWith('Tocca ad Anna'), '«ad» davanti ad Anna: ' + $('messaggio').textContent);
   S.g.turno = 1; messaggioTurno();
   ok($('pannello').innerHTML.includes('Dadi di Bruno') && $('pannello').innerHTML.includes('Indietro') && $('pannello').innerHTML.includes('Termina'), 'tastierino e riga Indietro/Termina');
+  ok(document.body.classList.contains('serve-pannello'), 'tastierino segnalato (resta visibile col telefono in orizzontale)');
   ok($('btnAuto').hidden, 'niente pilota automatico tra due persone');
   ok($('punteggio').innerHTML.includes('Anna') && $('pip').textContent.includes('Bruno'), 'punteggio e pip con i nomi');
   await giocaDue(400, true);
@@ -133,9 +140,12 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   ok(S.sessione[0] + S.sessione[1] === 0, 'il punteggio del money torna com\\'era');
 
   console.log('B. Termina partita (Jacoby nel money)');
-  S.match = matchNuovo(0); S.sessione = [0, 0];
+  cambiaMatch(0); S.sessione = [0, 0];
   nuovaPartita(); S.g.inizia = 0; inserisciDadi([5, 2]); await pausa(); muovi(); await pausa();
-  apriTermina(); ok($('dlgTermina').open, 'finestra Termina');
+  // dal menu ☰ del telefono in orizzontale
+  $('btnMenuOrizz').ascoltatori.click[0]({});
+  ok(!$('menuIndietro').hidden && $('menuIndietro').textContent.includes('Indietro') && !$('menuTermina').hidden, 'menu in orizzontale: Indietro e Termina');
+  $('dlgMenu').close('termina'); ok($('dlgTermina').open, 'finestra Termina dal menu');
   TERMINA.chi = 1; TERMINA.tipo = 2; disegnaTermina();
   ok($('terminaPunti').textContent.includes('1 punto') && $('terminaPunti').textContent.includes('Jacoby'), 'gammon a cubo centrato vale 1: ' + $('terminaPunti').textContent);
   $('dlgTermina').close('ok'); await pausa(60);
@@ -144,22 +154,44 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   $('dlgFine').close('chiudi');
 
   console.log('C. Due persone, match a 3, tiro automatico, tutor acceso');
-  S.imp.dadi = 'auto'; S.imp.tutor = true; S.imp.lunghezza = 3; S.match = matchNuovo(3); S.sessione = [0, 0];
+  let provatoK1 = false;
+  S.imp.dadi = 'auto'; S.imp.tutor = true; S.imp.lunghezza = 3; cambiaMatch(3); S.sessione = [0, 0];
   for (let k = 0; k < 15 && !S.match.finito; k++) {
     nuovaPartita(); await pausa();
     ok(S.g.fase === 'muovi', 'apertura automatica: ' + $('info').textContent);
+    if (k === 0) {
+      // tra due persone non c'è la pausa del bot: la classifica si vede finché l'altro non tira, poi resta il link
+      muovi(); await pausa();
+      ok(S.g.fase === 'preTiro' && $('tutor').innerHTML.includes('lista-mosse') && !$('tutor').innerHTML.includes('data-classifica'), 'classifica dopo la mossa, prima del tiro dell\\'altro');
+      T.analisiCubo = null; // senza il giudizio sul cubo, che andrebbe in cima
+      tiraUmano(); await pausa();
+      if (S.g.fase === 'muovi') ok($('tutor').innerHTML.includes('data-classifica'), 'al tiro dell\\'altro resta il link «Rivedi la classifica»');
+    }
+    if (k === 1) {
+      ok(S.match.partite.length === 1 && S.g.nelMatch === 2, 'la prima partita è nell\\'elenco del match');
+      provatoK1 = true;
+      muovi(); await pausa();
+      ok(S.g.annulla.length && S.g.annulla.every(x => !x.includes('"partite"')), 'le istantanee di Indietro non copiano le partite del match');
+      indietro(); await pausa();
+      ok(S.match.partite.length === 1, 'Indietro tiene le partite del match');
+    }
     await giocaDue(500);
     ok(S.g.fase === 'fine', 'partita ' + (k + 1) + ' finita, match ' + S.match.punteggio.join('-'));
     await pausa(60);
     $('dlgFine').close('chiudi');
   }
   ok(S.match.finito, 'match finito');
+  ok(provatoK1, 'il match ha avuto almeno due partite (altrimenti cambiare SEME)');
   ok(S.g.feedback.length > 0 && S.g.feedback[0].titolo, 'giudizi durante la partita: ' + S.g.feedback[0].titolo);
   ok($('fineCorpo').innerHTML.includes('Match vinto da'), 'vincitore del match nel riepilogo');
   ok(Elo.calcola().length === 0, 'Elo ancora non toccato');
+  apriAnalisi();
+  ok($('dlgAnalisi').open && $('analisiCorpo').innerHTML.includes('>Anna</th>') && $('analisiCorpo').innerHTML.includes('>Bruno</th>') && !$('analisiCorpo').innerHTML.includes('>Bot</th>'), 'Analizza con i nomi delle due persone');
+  ok($('analisiCorpo').innerHTML.includes('vince ' + nomeDi(S.match.punteggio[0] >= 3 ? 0 : 1)), 'Analizza: chi ha vinto il match');
+  $('dlgAnalisi').close('chiudi');
 
   console.log('D. Contro il bot, dadi a mano, Correggi i dadi');
-  S.imp.avversario = 'bot'; S.imp.dadi = 'mano'; S.imp.tutor = true; S.imp.pausa = false; S.imp.lunghezza = 0; S.match = matchNuovo(0); S.sessione = [0, 0];
+  S.imp.avversario = 'bot'; S.imp.dadi = 'mano'; S.imp.tutor = true; S.imp.pausa = false; S.imp.lunghezza = 0; cambiaMatch(0); S.sessione = [0, 0];
   nuovaPartita();
   ok(S.g.fase === 'apertura' && $('pannello').innerHTML.includes('>Bot<'), 'apertura a mano contro il bot');
   S.g.inizia = 1; inserisciDadi([6, 5]); await pausa(80);
@@ -200,6 +232,9 @@ const GIOCO = `  let seme = 7; const caso = () => ((seme = (seme * 1103515245 + 
   await pausa(80);
   ok(Elo.calcola().length === 1, 'Elo aggiornato contro il bot');
   ok($('fineCorpo').innerHTML.includes('Il tuo Elo'), 'riepilogo contro il bot con Elo');
+  apriAnalisi();
+  ok($('analisiCorpo').innerHTML.includes('>Tu</th>') && $('analisiCorpo').innerHTML.includes('>Bot</th>'), 'Analizza contro il bot: Tu e Bot');
+  $('dlgAnalisi').close('chiudi');
   `;
 const REGISTRA = `  let seme = 11; const caso = () => ((seme = (seme * 1103515245 + 12345) % 2147483648) / 2147483648); const d6 = () => 1 + Math.floor(caso() * 6);
   const pan = $('pannello');
